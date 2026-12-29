@@ -4,7 +4,7 @@ from sqlalchemy import select
 from ...shared.config import IST, settings
 from ...shared.database import Outlet
 from ..planning.service import distance
-from .location import MAX_ACCURACY_M, MAX_CAPTURE_OFFSET_S, REVIEW_RADIUS_M, compare_location
+from .location import MAX_ACCURACY_M, MAX_CAPTURE_OFFSET_S, REVIEW_RADIUS_M, compare_location, counter_identity
 from .middleware import auto_cancel_result, check_card_mismatch
 
 
@@ -23,12 +23,13 @@ def assess(visit, shop, db):
     if visit.outcome in ("Skipped","Cover request"):
         return {"status": visit.outcome}
     card = "Missing"
+    identity = None
     if visit.card:
         mismatch = check_card_mismatch(visit.card, shop["code"], db)
         if mismatch:
             return auto_cancel_result(shop, mismatch, assessed)
-        expected = settings.shop_cards.get(shop["code"])
-        card = "Matched" if expected == visit.card else "Unregistered"
+        identity = counter_identity(visit.card, shop["code"], settings.shop_cards)
+        card = {"Shop card": "Matched", "Shop number": "Shop number matched"}.get(identity, "Unregistered")
     fix = visit.fix
     pin = shop["pin"]
     proximity, metres = "Unavailable", None
@@ -48,7 +49,7 @@ def assess(visit, shop, db):
                     ambiguous = True
                     break
     supported = proximity == "Near" and card == "Matched" and not ambiguous
-    if not supported and not visit.exception:
+    if not supported and not visit.exception and not (identity and fix):
         raise HTTPException(422, "Add a location or card exception reason")
     status = "Needs review"
     if visit.outcome not in ("Owner", "Staff"):

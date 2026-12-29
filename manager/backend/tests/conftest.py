@@ -21,6 +21,7 @@ from src.modules.outlets.importer import load
 from src.shared.config import IST
 from src.modules.planning import routes as planning
 from src.modules.visits import routes as visits
+from src.modules.visits import live
 from src.modules.coordination import routes as coordination
 
 
@@ -51,7 +52,7 @@ def pair(tmp_path, monkeypatch):
     field_engine = create_engine(f"sqlite:///{tmp_path / 'field.db'}")
     office_engine = create_engine(f"sqlite:///{tmp_path / 'office.db'}")
     field, manager = apps(field_engine, office_engine)
-    for mod in (planning, visits, coordination):
+    for mod in (planning, visits, live, coordination):
         monkeypatch.setattr(mod, "office_engine", lambda: office_engine)
     options = dict(base_url="https://127.0.0.1", client=("127.0.0.1", 1234), headers={"X-Beatline": "1"})
     with TestClient(field, **options) as f, TestClient(manager, **options) as m:

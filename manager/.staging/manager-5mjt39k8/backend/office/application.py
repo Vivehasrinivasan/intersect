@@ -13,6 +13,7 @@ from .overview.routes import router as overview
 from .actions.routes import router as actions
 from .actions.cover_routes import router as cover
 from .visits.evidence import router as evidence
+from .visits.live import router as live
 from src.modules.auth.password import matches
 from src.shared.startup import ConfigurationError, add_health, configuration_unavailable, database_unavailable
 
@@ -75,7 +76,7 @@ def create_app(*, local=False):
         request.session.clear()
         return {"ok": True}
 
-    for router in (overview, actions, cover, evidence):
+    for router in (overview, actions, cover, evidence, live):
         app.include_router(router, prefix="/api", dependencies=[Depends(authenticated)])
     dist = config.ROOT.parent / "frontend/dist"
     if dist.is_dir():

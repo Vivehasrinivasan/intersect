@@ -20,7 +20,7 @@ class Settings(BaseSettings):
     password_hashes: dict[str, str] = {}
     allow_dropdown_login: bool = False
     shop_cards: dict[str, str] = {}
-    csv_directory: Path = Path("../..")
+    csv_directory: Path = Path("../../csvs")
     maps_directory: Path = Path("maps_data")
     closed_month: str = ""
     stops_per_day: int = Field(6, ge=1, le=25)

@@ -131,14 +131,31 @@ em{font-size:13px;font-weight:620;font-style:normal;background:var(--pale);color
 .stats b{font-size:26px;line-height:1.2;color:#172641;font-variant-numeric:tabular-nums}
 .stats button[aria-pressed=true] :is(b,small){color:inherit}
 .team{padding:24px;margin-top:20px}
+.live-beats{padding:clamp(14px,3vw,24px);margin-top:20px}
+.live-beats header{border:0;background:transparent;flex-wrap:wrap}
+.live-beats h2 svg,.live-stop>svg{color:var(--blue)}
+.live-caption{color:var(--muted);font-size:13px}
+.live-beats>p,.live-beats ul{margin:10px 0 0}
+.live-beats ul{padding:0;list-style:none;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,245px),1fr));gap:8px}
+.live-stop{width:100%;min-height:56px;display:grid;grid-template-columns:auto minmax(0,1fr) auto;
+  text-align:left;padding:9px 11px;border:1px solid var(--line);border-radius:10px;overflow-wrap:anywhere}
+.live-stop:hover{color:inherit;background:#f3f7ff;border-color:#c9d9f8}
+.live-pill{white-space:nowrap}
+.live-dialog{width:min(480px,calc(100% - 28px));height:auto;max-height:calc(100dvh - 28px);
+  margin:auto;border-radius:15px;box-shadow:0 18px 58px #07173940;overscroll-behavior:contain}
+.live-dialog-content{padding:clamp(14px,4vw,24px);display:grid;gap:14px;overflow-wrap:anywhere}
+.live-dialog-content>.spread button{min-width:36px;min-height:36px;background:#f3f6fb;border-radius:8px}
+.live-dialog-shop p,.live-difference p+p{margin-top:4px}
+.live-difference figure{margin:12px 0 0}
 .team p{margin:8px 0 15px}
 .team-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,240px),1fr));gap:10px;align-items:start}
-.team-member{min-width:0;border:1px solid var(--line);border-radius:10px}
+.team-member{min-width:0;border:1px solid var(--line);border-radius:10px;container-type:inline-size}
 .team button{text-align:left;display:grid;grid-template-columns:minmax(0,1fr) auto;justify-content:stretch;align-items:start;
   gap:6px 10px;width:100%;padding:12px;border-radius:9px;overflow-wrap:anywhere}
 .team-meta{grid-column:1/-1}
-.team-member details{padding:8px 12px;border-top:1px solid var(--line)}
-.team-member details .report-table-wrap{margin-top:8px}
+.team-revisions{padding:8px 12px 12px;border-top:1px solid var(--line)}
+.team-revisions summary{padding-block:4px}
+.revision-history{margin-top:8px}
 summary{cursor:pointer;color:var(--blue);font-size:13px}
 dialog{margin:0 0 0 auto;height:100dvh;max-height:100dvh;width:min(500px,100%);max-width:100%;border:none;color:inherit;padding:0}
 dialog::backdrop{background:#07173969}
@@ -225,6 +242,20 @@ body:has(dialog[open]){overflow:hidden}
 .report-table th{color:var(--muted);background:#f4f7fc}
 .report-table td button{color:var(--blue);text-align:left}
 .report-table td button:hover{text-decoration:underline}
+.revision-table{min-width:0}
+.revision-stops{margin:0;padding-inline-start:1.4em}
+.revision-stops li+li{margin-top:3px}
+@container (max-width: 660px){
+  .revision-table,.revision-table tbody{display:block}
+  .revision-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .revision-table tr{display:grid;grid-template-columns:minmax(0,.65fr) minmax(0,1.35fr);
+    gap:10px 12px;padding:10px;border:1px solid var(--line);border-radius:9px;background:#f6f8fd}
+  .revision-table tr+tr{margin-top:8px}
+  .revision-table td{display:block;min-width:0;border:0;padding:0;line-height:1.45}
+  .revision-table td::before{content:attr(data-label);display:block;margin-bottom:3px;
+    color:var(--muted);font-size:12px;font-weight:650;overflow-wrap:normal}
+  .revision-table .revision-detail{grid-column:1/-1;border-top:1px solid var(--line);padding-top:8px}
+}
 .monthly-report .report-table tbody tr:hover{background:#f7f9ff}
 .monthly-totals{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin:14px 0}
 .monthly-totals div{padding:12px;background:var(--pale);border-radius:10px;display:grid;gap:2px}
@@ -327,7 +358,6 @@ body:has(dialog[open]){overflow:hidden}
   .cover-bulk-controls button{flex:1 1 100%;min-height:42px}
   .cover-row-actions button{min-height:38px;flex:1 1 auto}
 }
-.revision-table td:nth-child(n+3){min-width:100px}
 article{background:var(--pale)}
 article p{color:#172641}
 form{display:grid;gap:17px}

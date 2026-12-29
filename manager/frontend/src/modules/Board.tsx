@@ -39,8 +39,12 @@ export function Board({m,pick,territory}:{m:Metrics;pick:(key:string)=>void;terr
 
 export function Team({m,d,select}:{m:Metrics;d:Overview;select:(rep:string)=>void}){
   const names=new Map(d.shops.map(shop=>[shop.code,shop.name]))
-  const stops=(codes?:string[]|null)=>codes==null?'Previous plan unavailable':
-    codes.map(code=>names.get(code)||'Outlet name unavailable').join(' → ')||'No stops'
+  const stops=(codes?:string[]|null)=>{
+    if(codes==null)return 'Previous plan unavailable'
+    if(!codes.length)return 'No stops'
+    return <ol className="revision-stops">{codes.map(code=>
+      <li key={code}>{names.get(code)||'Outlet name unavailable'}</li>)}</ol>
+  }
   return <section className="card team"><h2><Users size={20}/> Team refresh</h2>
     <p>Field packs are marked stale after 15 minutes. Offline work appears after sync.</p>
     <div className="team-grid">{m.team.map(r=><div className="team-member" key={r.code}>
@@ -51,15 +55,16 @@ export function Team({m,d,select}:{m:Metrics;d:Overview;select:(rep:string)=>voi
           {!r.hasPlan?'Week not downloaded':r.planned.length+' planned'}
           {r.original===null?' · Baseline unavailable':''}</small>
       </button>
-      {!!r.changes.length && <details><summary>Beat revisions ({r.changes.length})</summary>
-        <div className="report-table-wrap mobile-report" tabIndex={0} role="region" aria-label={'Beat revisions for '+r.name}>
+      {!!r.changes.length && <details className="team-revisions"><summary>Beat revisions ({r.changes.length})</summary>
+        <div className="revision-history" role="region" aria-label={'Beat revisions for '+r.name}>
           <table className="report-table revision-table" role="table">
           <thead role="rowgroup"><tr role="row"><th scope="col">Revision</th><th scope="col">Saved at</th><th scope="col">Reason</th><th scope="col">Previous stops</th><th scope="col">Revised stops</th></tr></thead>
           <tbody role="rowgroup">{r.changes.map((c,i)=><tr role="row" key={c.revision??i}>
-            <td role="cell" data-label="Revision">{c.revision??i+1}</td><td role="cell" data-label="Saved at">{stamp(c.at)}</td>
-            <td role="cell" className="mobile-cell-report" data-label="Reason">{c.reason}</td>
-            <td role="cell" className="mobile-cell-report" data-label="Previous stops">{stops(c.before)}</td>
-            <td role="cell" className="mobile-cell-report" data-label="Revised stops">{stops(c.stops)}</td>
+            <td role="cell" data-label="Revision">{c.revision??i+1}</td>
+            <td role="cell" data-label="Saved at"><time dateTime={c.at}>{stamp(c.at)} IST</time></td>
+            <td role="cell" className="revision-detail" data-label="Reason">{c.reason}</td>
+            <td role="cell" className="revision-detail" data-label="Previous stops">{stops(c.before)}</td>
+            <td role="cell" className="revision-detail" data-label="Revised stops">{stops(c.stops)}</td>
           </tr>)}</tbody>
         </table></div></details>}
     </div>)}</div>

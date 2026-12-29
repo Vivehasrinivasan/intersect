@@ -74,9 +74,10 @@ export const issues = (s:Shop)=>[
 ].filter(Boolean).join(' · ')
 export const stale = (r:Rep, d:Overview)=>!r.sync || Date.parse(d.synced)-Date.parse(r.sync)>15*60000
 
-export async function api<T>(path:string, body?:unknown):Promise<T>{
+export async function api<T>(path:string, body?:unknown, cancel?:AbortSignal):Promise<T>{
   const read=body===undefined
-  const signal=AbortSignal.timeout(path==='overview'||path.startsWith('overview?')?45000:25000)
+  const timeout=AbortSignal.timeout(path==='overview'||path.startsWith('overview?')?45000:25000)
+  const signal=cancel?AbortSignal.any([cancel,timeout]):timeout
   const request=()=>fetch('/api/'+path,{method:read?'GET':'POST',cache:'no-store',
     headers:{'Content-Type':'application/json','X-Beatline':'1'},
     signal,body:read?undefined:JSON.stringify(body)})

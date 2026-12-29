@@ -65,7 +65,7 @@ Billing measures what an outlet bought from the distributor. The CSVs provide no
 
 ### 3. Run a short conversation and record the outcome
 
-1. Open the correct shop and start a visit. Capture a location if available and scan that counter's registered card or enter its code. When evidence is missing or uncertain, record the exception.
+1. Open the correct shop and start a visit. Enter its shop number or scan its registered card. The app checks the code and shares a location reading in the background when online. Enrolled shops require their card code. You can continue the survey while the check runs. If the device cannot capture a location, choose an exception reason and continue.
 2. Choose the actual outcome. A closed shop or unavailable contact uses a shorter retry path. A remote call has its own outcome. An owner or staff conversation opens the outlet-specific checklist.
 3. Review the purchase figures and choose the previous and current comparison dates. Enter the observed change in plain language. Record the blocker, agreed support, payment or promise, and next requested order. Give a promised action an owner and a due date, then record the retailer's response to the recap as observed by the BDM.
 4. Save the visit. Billing figures drive numeric reports and priority. The BDM's text explains what happened and what to do next.
@@ -103,7 +103,7 @@ The templates cover the same five parts of the conversation, with prompts tailor
 | View | Steps | Why it helps |
 | --- | --- | --- |
 | **Needs action** | Filter by territory, BDM, outlet type or date. Open **Missed billers**, an evidence review, a promise, or an overdue item. Assign the next action with a due date and use **Waiting on BDM** to track returned work. | Directs attention to specific gaps instead of asking the manager to read every visit. Missed billers in the historical view come from the imported closed billing month. |
-| **Daily beats** | Pick a day and compare proposed, revised, skipped and attempted stops with submitted conversations. Open **Team refresh → Beat revisions** for previous and revised stops, time, and reason. | Explains changes and shows who actually handled a stop. A refresh timestamp measures when a field pack was requested and cannot reveal work still on a phone. |
+| **Daily beats** | Open **Live** for today's in-progress check-ins with a matching shop code, or pick a day and compare proposed, revised, skipped and attempted stops with submitted conversations. Open **Team refresh → Beat revisions** for previous and revised stops, time, and reason. | Shows which counter a BDM checked into, the quality of the location reading, and changes to the beat. |
 | **Coverage** | Select a date and territory, then open the contributing outlets. Coverage counts distinct eligible outlets with a supported or manager-accepted conversation. Consult historical reach for the old log snapshot. | Stops repeated visits to the same shop from inflating coverage and keeps attempts and old self-reports out of the live conversation count. |
 | **Visits** | Open a visit to review the purchase comparison dates and note, blocker, promise, reported payment, requested order and recap. Use **Check GPS evidence** for a location exception. | Shows what the BDM recorded and gives the manager an explicit review decision. Timing overlaps, late uploads and nearby counters are reasons to look closer. |
 | **Survey duplicates** within **Needs action** | Compare multiple reports for an outlet in the current month and look for the matching same-day answers flag. Approve an edit request, return a survey for review, or remove an unwanted copy from active reports. Restore it if needed. | Keeps legitimate repeat visits while giving the manager a way to handle duplicate reports. Removal is a reversible archive and preserves the visit, evidence, and commercial history. |
@@ -111,11 +111,24 @@ The templates cover the same five parts of the conversation, with prompts tailor
 | **Temporary cover** within **Needs action** | Open a request, compare candidate BDMs and their weekly beats, select one or several outlets, and assign them. Split a request among BDMs or transfer the remaining editable stops. | Gives the manager control over workload and retains completed stops with their actual visitor. Optional one-time location sharing after ordinary sync helps rank nearby candidates. Without a recent fix, review territory and workload. |
 | **Monthly summary** | Select a month and filter by territory or visiting BDM. Open individual reports, including repeat and temporary-cover visits, and review cover progress. | Shows the month's outlet coverage and the individual reports behind it without attributing cover work to the permanent owner. |
 
+### Compare a beat before and after an edit
+
+1. The BDM reorders, adds, or removes a stop in **Edit beat**, then saves a reason for the change.
+2. In Manager, open **Daily beats**, choose the relevant date, and expand **Team refresh → Beat revisions** on the BDM’s card. Each revision shows when it was saved in IST, the reason, and the previous and revised routes for the selected day. The stops appear by outlet name in visit order.
+3. Compare the two lists to see which outlet moved, was added, or was removed. For example, if a shop opens late, a BDM can move it after the first stop and record the revised opening time in the reason.
+
+### Live check-in from shop code to survey review
+
+1. **BDM enters or scans the code.** The BDM opens the outlet visit and enters its shop number or scans its registered counter card. The app checks the code in the background and shares one recent device location when online. The BDM can keep filling in the survey without waiting for the manager or handling a live GPS warning.
+2. **Manager checks the live reading.** Open **Daily beats → Live** for today and select the outlet to see the BDM, matched identifier, device coordinates, capture time, and reported accuracy. The list refreshes about every five seconds while open. Weak GPS, an out-of-range reading, or a missing outlet pin is labelled in this view.
+3. **Manager compares the two points.** Select **Find diff** when the outlet has a saved pin. It shows straight-line distance and the estimated range after allowing for reported GPS accuracy. For example, a reading 65 m from the pin with ±30 m accuracy could be 35–95 m away. That range overlaps the 50 m boundary, so the manager sees **GPS uncertain**.
+4. **BDM submits and the manager decides.** The live entry clears after the visit syncs or is discarded online and otherwise expires after 15 minutes. Open the submitted survey and select **Check GPS evidence** to review the recorded fix and decide whether to accept an exception, ask for clarification, or request a pin correction. An offline visit follows the normal saved-draft and sync flow.
+
 ### How the manager reviews neighboring shops and weak GPS
 
 1. **Match the counter.** Each enrolled counter can have its own QR card. A mismatched card or shop code auto-cancels the submission with a visible receipt and no coverage credit. A missing card or ambiguous location allows a reason and review.
 2. **Check the location quality.** Automatic support for an owner or staff conversation requires a matched card, a fix no more than 30 seconds from visit start, reported accuracy of 30 metres or better, and distance plus reported accuracy within 50 metres of the outlet pin. Neighboring counters that could match, shared pins, and a disputed recap prevent automatic support.
-3. **Read the uncertainty.** In **Check GPS evidence**, compare the outlet pin, device fix, straight-line separation, capture time and accuracy circle. A fix 65 m from the pin with reported accuracy of ±30 m overlaps the 50 m outlet boundary, so the location result is inconclusive. When a pin or fix is absent, the screen explains what cannot be compared.
+3. **Read the uncertainty.** In **Check GPS evidence**, compare the outlet pin, device fix, straight-line separation, capture time, and accuracy circle. The report explains when an old reading, missing pin, or missing fix prevents a reliable comparison.
 4. **Decide what to do next.** The manager can accept an exception with a reason, return it for clarification, request a pin correction, or leave it unresolved. A static card can be copied and the recap is BDM-recorded. These signals support a review decision. Independent merchant confirmation remains outside the current build.
 
 [Field evidence checks](bdm/backend/src/modules/visits/service.py) · [Manager evidence comparison](manager/backend/office/visits/evidence.py)
@@ -177,3 +190,5 @@ Use a 64-bit Windows 10 or 11 laptop with internet access for the first setup an
 
 3. Setup imports the CSVs into an empty field database and opens both sites. Choose an imported BDM name at [localhost:8078](http://127.0.0.1:8078), or open the regional manager at [localhost:8079](http://127.0.0.1:8079). Hosted sign-in follows that deployment's account settings.
 4. On subsequent launches, double-click [start_intersect.cmd](start_intersect.cmd). It starts BDM then Manager. Keep the launcher console open during use. Press **Ctrl+C** to stop the servers, then press **Y** if Windows asks to terminate the batch job. Run the initial launcher again after changes that need a rebuild.
+
+For an existing hosted field database, run `python -m src.modules.outlets.importer --schema-only` from `bdm/backend` with its configured environment before deploying live check-ins. It creates the missing table without reimporting the CSVs. Use [prepare_vercel.py](manager/prepare_vercel.py) to include the shared field code in the standalone Manager deployment.

@@ -316,6 +316,77 @@ async function main(){
     if(!await ev(`(()=>{const scanner=document.querySelector('.evidence-scan input');scanner.focus();
       return scanner===document.activeElement&&getComputedStyle(scanner.closest('label')).outlineStyle==='solid'})()`))throw Error('Shop-card scanner lacks a visible keyboard focus target')
 
+    await ev("window.confirm=()=>true")
+    await clickText('dialog button','Discard draft')
+    await clickText('.outlet-groups button','My outlets')
+    const liveShop=await ev(`(async()=>{
+      const pack=await (await fetch('/api/field-pack')).json()
+      const own=pack.shops.filter(s=>!s.cover)
+      return own.find(s=>s.pin&&s.eligible&&own.filter(other=>other.name===s.name).length===1)
+    })()`)
+    if(!liveShop)throw Error('No pinned outlet available for live check-in')
+    await ev(`Object.defineProperty(navigator,'geolocation',{value:{getCurrentPosition:callback=>callback({
+      coords:{latitude:${liveShop.pin[0]+12/111195},longitude:${liveShop.pin[1]},accuracy:100}, timestamp:Date.now()
+    })}})`)
+    await clickText('.directory .shopRow',liveShop.name)
+    await clickText('dialog button','Start visit');await wait('Visit outcome')
+    await ev(`{
+      const fetchBeforeCheckIn=window.fetch
+      window.fetch=async (...args)=>{
+        const result=await fetchBeforeCheckIn(...args)
+        if(args[0]==='/api/live-check-in')window.checkInStatus=result.status
+        return result
+      }
+    }`)
+    await fill('input[aria-label="Counter card"]',liveShop.code)
+    for(let i=0;i<35&&!await ev('!!window.checkInStatus');i++)await sleep(150)
+    if(await ev('window.checkInStatus')!==200)throw Error('Entering the shop code did not publish the background reading')
+    if(await ev("!!document.querySelector('.evidence [role=alert], .evidence [role=status]')"))throw Error('Live check-in added feedback to the BDM form')
+    const revisionSession=await cookie(8198)
+    const revisionPack=await fixtureApi(8198,revisionSession,'field-pack')
+    const secondStop=revisionPack.shops.find(s=>!s.cover&&s.eligible&&s.name!==liveShop.name)
+    if(!secondStop)throw Error('No second outlet available for the beat revision')
+    const blankDays=Object.fromEntries(Object.keys(revisionPack.days).map(day=>[day,[]]))
+    const beat={kind:'beat',week:revisionPack.week,revision:revisionPack.revision}
+    const saveBeat=(days,reason,revision)=>fixtureApi(8198,revisionSession,'sync',{
+      id:crypto.randomUUID(),actor:revisionPack.rep.code,data:{...beat,days,reason,revision}
+    })
+    const originalBeat=await saveBeat({...blankDays,[revisionPack.today]:[liveShop.code,secondStop.code]},
+      'Prepare the counter visits',beat.revision)
+    const revisionReason='Visit the second outlet first because the first owner is available later'
+    await saveBeat({...blankDays,[revisionPack.today]:[secondStop.code,liveShop.code]},
+      revisionReason,originalBeat.result.revision)
+    await size(1360,900)
+    await goto(8199);await wait('Field inbox')
+    await clickText('nav button','Daily beats');await wait('1 checked in')
+    await click('.live-stop');await wait('Live check-in')
+    await wait('GPS uncertain')
+    await clickText('.live-dialog button','Find diff')
+    await wait('12 m straight-line distance')
+    await size(320,760)
+    if(!await ev("document.querySelector('.live-dialog').scrollWidth<=document.querySelector('.live-dialog').clientWidth"))throw Error('Live comparison dialog overflow')
+    console.log('Entering the BDM shop code quietly shared weak GPS and the correct distance to Manager Daily beats')
+
+    await click('dialog button[aria-label="Close live check-in"]')
+    const revisionLabel='Beat revisions for '+revisionPack.rep.name
+    const revisionRegion=`[...document.querySelectorAll('.revision-history')].find(el=>el.getAttribute('aria-label')===${JSON.stringify(revisionLabel)})`
+    await ev(`(${revisionRegion}).closest('details').querySelector('summary').click()`)
+    await wait(revisionReason)
+    for(const width of [320,900,1360]){
+      await size(width,860)
+      if(!await ev(`(()=>{
+        const region=${revisionRegion}
+        const row=[...region.querySelectorAll('tbody tr')].at(-1)
+        const firstStop=label=>row.querySelector('[data-label="'+label+'"] li:first-child')?.textContent
+        return region.scrollWidth<=region.clientWidth && row.scrollWidth<=row.clientWidth &&
+          row.querySelector('time').textContent.endsWith('IST') &&
+          firstStop('Previous stops')===${JSON.stringify(liveShop.name)} &&
+          firstStop('Revised stops')===${JSON.stringify(secondStop.name)}
+      })()`))throw Error('Beat revision is crowded or missing the stop order at '+width+'px')
+      await assertFits('Manager beat revisions')
+    }
+    console.log('Beat revisions show the reason, IST time and before/after stop order without horizontal overflow')
+
     await size(1360,900)
     await goto(8199);await wait('Field inbox')
     await clickText('nav button','Coverage')

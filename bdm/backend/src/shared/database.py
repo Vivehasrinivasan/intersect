@@ -66,6 +66,18 @@ class Event(Base):
     result: Mapped[dict] = mapped_column(JSON)
 
 
+class LiveCheckIn(Base):
+    __tablename__ = "live_check_ins"
+    rep: Mapped[str] = mapped_column(primary_key=True)
+    code: Mapped[str]
+    started: Mapped[str]
+    day: Mapped[str]
+    expires: Mapped[str]
+    fix: Mapped[dict] = mapped_column(JSON)
+    pin: Mapped[list | None] = mapped_column(JSON, nullable=False)
+    identity: Mapped[str]
+
+
 def database():
     with Session(engine) as session:
         yield session

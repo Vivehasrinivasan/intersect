@@ -11,13 +11,13 @@ type LocationEvidence = {
   original:{proximity:string;distance_m:number|null;card:string|null;ambiguous:boolean}
 }
 
-function metres(value:number) {
+export function metres(value:number) {
   if(value>=1e9) return 'Over 1 million km'
   if(value>=1000) return (value/1000).toLocaleString('en-IN',{maximumFractionDigits:1})+' km'
   return Math.round(value).toLocaleString('en-IN')+' m'
 }
 
-function LocationPlot({pin,fix,distance,radius}:{pin:Point;fix:Reading;distance:number;radius:number}) {
+export function LocationPlot({pin,fix,distance,radius}:{pin:Point;fix:Reading;distance:number;radius:number}) {
   const width=420, height=235, margin=24
   const radians=Math.PI/180
   const shopLat=pin[0]*radians, fixLat=fix.lat*radians, deltaLng=(fix.lng-pin[1])*radians

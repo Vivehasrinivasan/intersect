@@ -11,6 +11,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .modules.auth import routes as auth
 from .modules.planning import routes as planning
 from .modules.visits import routes as visits
+from .modules.visits import live
 from .modules.visits.middleware import register_shop_code_middleware
 from .modules.coordination import routes as coordination
 from .modules.maps import routes as maps
@@ -59,6 +60,7 @@ def create_app(*, local_accounts=False):
 
     app.include_router(auth.router, prefix="/api")
     app.include_router(visits.router, prefix="/api")
+    app.include_router(live.router, prefix="/api")
     app.include_router(planning.router, prefix="/api")
     app.include_router(coordination.router, prefix="/api")
     app.include_router(maps.router, prefix="/api")

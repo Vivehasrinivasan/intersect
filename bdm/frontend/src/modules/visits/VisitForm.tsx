@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect } from 'react'
 import { Camera, LocateFixed, Check, ArrowRight, MapPin } from 'lucide-react'
-import { displayDate, localDay, shift, type Shop, type Visit } from '../../shared/models'
-import type { Field } from '../../shared/sync'
+import { displayDate, localDay, shift, type Fix, type Shop, type Visit } from '../../shared/models'
+import { endLiveCheckIn, shareLiveCheckIn, type Field } from '../../shared/sync'
 import { ReviewQuestions } from './ReviewQuestions'
 import { BillingTable } from '../outlets/BillingTable'
 
@@ -103,38 +103,78 @@ export function VisitForm({
   const [locating, setLocating] = useState(false)
   const latest = useRef(v)
   const active = useRef(true)
+  const pendingFix = useRef<Promise<Fix | null> | null>(null)
+  const liveQueue = useRef<Promise<unknown>>(Promise.resolve())
+  const liveAttempt = useRef(0)
+  const shareTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const mayBeLive = useRef(!!v.fix)
   const recapHeading=useRef<HTMLHeadingElement>(null)
   useEffect(() => {
     if (!v.fix && v.outcome === 'Owner' && Date.now() - Date.parse(v.started) < 3000) locate()
     return () => {
       active.current = false
+      clearTimeout(shareTimer.current)
     }
   }, [])
   useEffect(()=>{
     if(confirm)recapHeading.current?.focus()
   },[confirm])
+  function stopSharing() {
+    clearTimeout(shareTimer.current)
+    const draft = latest.current
+    const attempt = ++liveAttempt.current
+    if (mayBeLive.current) {
+      mayBeLive.current = false
+      liveQueue.current = liveQueue.current.then(() => endLiveCheckIn(draft)).catch(() => {
+        if (liveAttempt.current === attempt) mayBeLive.current = true
+      })
+    }
+  }
   function edit(changes: Partial<Visit>) {
+    const changedCode = changes.card !== undefined && changes.card.trim() !== latest.current.card.trim()
+    if (changedCode || ['Call', 'Skipped', 'Cover request'].includes(changes.outcome || '')) stopSharing()
     latest.current = { ...latest.current, ...changes }
     void field.saveDraft(latest.current)
+    if (changedCode && latest.current.card.trim()) {
+      const attempt = liveAttempt.current
+      shareTimer.current = setTimeout(() => { void locate(false, attempt) }, 750)
+    }
   }
-  function locate() {
-    if (!navigator.geolocation) return setEvidenceMessage('Location unavailable. Choose an exception below.')
-    setLocating(true)
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
-        if (!active.current) return
-        setLocating(false)
+  function readLocation() {
+    if (!navigator.geolocation) return Promise.resolve(null)
+    pendingFix.current ??= new Promise<Fix | null>((resolve) => {
+      navigator.geolocation.getCurrentPosition(position => {
         const { latitude: lat, longitude: lng, accuracy } = position.coords
-        edit({ fix: { lat, lng, accuracy, captured: new Date(position.timestamp).toISOString() } })
-        setEvidenceMessage('')
-      },
-      () => {
-        if (!active.current) return
-        setLocating(false)
-        setEvidenceMessage('Location unavailable. Choose an exception below.')
-      },
-      { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 },
-    )
+        resolve({ lat, lng, accuracy, captured: new Date(position.timestamp).toISOString() })
+      }, () => resolve(null), { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 })
+    }).finally(() => { pendingFix.current = null })
+    return pendingFix.current
+  }
+  async function locate(visible = true, attempt?: number) {
+    if (visible) setLocating(true)
+    const saved = latest.current.fix
+    const fix = !visible && saved && Math.abs(Date.now() - Date.parse(saved.captured)) <= 10_000
+      ? saved : await readLocation().catch(() => null)
+    if (!active.current) return
+    if (visible) {
+      setLocating(false)
+      setEvidenceMessage(fix ? '' : 'Location unavailable. Choose an exception below.')
+    }
+    if (!fix || (!visible && attempt !== liveAttempt.current)) return
+    if (fix !== latest.current.fix) edit({ fix })
+    const draft = latest.current
+    const card = draft.card.trim()
+    if (attempt === undefined || !card || !navigator.onLine ||
+        ['Call', 'Skipped', 'Cover request'].includes(draft.outcome)) return
+    liveQueue.current = liveQueue.current.then(async () => {
+      if (attempt !== liveAttempt.current) return
+      mayBeLive.current = true
+      await shareLiveCheckIn(draft, card, fix)
+    }).catch(() => { /* Live sharing never blocks the saved visit. */ })
+  }
+  function refreshLocation() {
+    clearTimeout(shareTimer.current)
+    void locate(true, ++liveAttempt.current)
   }
   const conversation = ['Staff', 'Owner'].includes(v.outcome)
   const call = v.outcome === 'Call'
@@ -199,6 +239,7 @@ export function VisitForm({
       }
       if (v.outcome==='Cover request') payload.exception=payload.action
       await field.submit(payload)
+      stopSharing()
       done(true)
     } catch (error) {
       active.current = true
@@ -329,14 +370,17 @@ export function VisitForm({
                 ? 'Check in at the counter'
                 : 'Master pin missing'}
           </strong>
+          <label>Shop number or card code<input
+            maxLength={500}
+            placeholder="Enter shop number or registered card code"
+            aria-label="Counter card"
+            value={v.card}
+            onChange={(e) => edit({ card: e.target.value })}
+          /></label>
           <div className="split evidence-actions">
-            <button type="button" disabled={locating} onClick={locate}>
+            <button type="button" disabled={locating} onClick={refreshLocation}>
               <LocateFixed />
-              {locating
-                ? 'Locating…'
-                : v.fix
-                  ? 'Refresh location'
-                  : 'Get location'}
+              {locating ? 'Locating…' : v.fix ? 'Refresh location' : 'Get location'}
             </button>
             <label className="button evidence-scan">
               <Camera />
@@ -363,18 +407,11 @@ export function VisitForm({
           </div>
           <div className="evidence-readout">
             <small>{v.fix?'Location captured · ±'+Math.ceil(v.fix.accuracy)+' m':'Location pending'}</small>
-            <small>{v.card?'Card code entered':'Card code pending'}</small>
+            <small>{v.card?'Shop code entered':'Shop code pending'}</small>
           </div>
-          <label>Shop card code<input
-            maxLength={500}
-            placeholder="Shop card code, if available"
-            aria-label="Counter card"
-            value={v.card}
-            onChange={(e) => edit({ card: e.target.value })}
-          /></label>
           <label>Exception reason<select
             aria-label="Exception reason"
-            required={!v.card || !v.fix || !shop.pin || shop.nearby || shop.shared}
+            required={!v.card.trim() || !v.fix}
             value={v.exception}
             onChange={(e) => edit({ exception: e.target.value })}
           >
@@ -390,7 +427,7 @@ export function VisitForm({
               <option key={x}>{x}</option>
             ))}
           </select></label>
-          <small>Server checks the card and location after sync. Exceptions go to review.</small>
+          <small>Entering the code shares a location reading with the manager for up to 15 minutes. Enrolled outlets require their card code.</small>
           {codeMismatch && <small role="alert">This code belongs to a different outlet. Submitting will auto-cancel this visit.</small>}
           {evidenceMessage && <small role="alert">{evidenceMessage}</small>}
         </section>
@@ -540,6 +577,7 @@ export function VisitForm({
         onClick={() => {
           if (window.confirm('Discard this visit draft?')) {
             active.current = false
+            stopSharing()
             void field.saveDraft()
             done(false)
           }

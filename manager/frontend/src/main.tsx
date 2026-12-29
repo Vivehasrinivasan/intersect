@@ -11,6 +11,7 @@ import {Details} from './modules/Details'
 import {MonthlySummary} from './modules/MonthlySummary'
 import {CoverDesk} from './modules/CoverDesk'
 import {SurveyDesk} from './modules/SurveyDesk'
+import {LiveBeats} from './modules/LiveBeats'
 
 const tabs=[['Needs action',LayoutGrid,'queue'],['Daily beats',Route,'beats'],
   ['Coverage',MapPinned,'coverage'],['Visits',ClipboardCheck,'visits'],['Commercial',Wallet,'trade'],
@@ -259,7 +260,10 @@ function Dashboard({account}:{account:Account}){
           {index===3&&<p className="view-context">Field submissions on {d.day}. Select a row to read the full visit report.</p>}
           {index===4&&<p className="view-context">Activity on {d.day}. Record decisions against external order and payment references.</p>}
           <Summary data={data} tab={title} choose={pick} selected={key}/>
-          {index===1&&<Team m={m} d={d} select={code=>{person(code);pick()}}/>}
+          {index===1&&<>
+            <LiveBeats key={day} today={(!day||day===d.today)&&d.day===d.today} rep={rep} territory={area}/>
+            <Team m={m} d={d} select={code=>{person(code);pick()}}/>
+          </>}
         </>}
         <div id="work">
           {index===0&&<div className="chips-bar">

@@ -11,7 +11,7 @@ def stage():
     directory = ROOT / ".staging"
     directory.mkdir(exist_ok=True)
     target = Path(mkdtemp(dir=directory, prefix="manager-"))
-    for name in ("vercel.json", ".vercelignore", "backend/main.py", "backend/requirements.txt",
+    for name in (".gitignore", "vercel.json", ".vercelignore", "backend/main.py", "backend/requirements.txt",
                  "frontend/tsconfig.json", "frontend/package.json", "frontend/package-lock.json",
                  "frontend/vite.config.ts", "frontend/index.html"):
         (target / name).parent.mkdir(parents=True, exist_ok=True)
@@ -21,7 +21,7 @@ def stage():
     for file in ("shared/config.py", "shared/database.py", "shared/startup.py", "modules/coordination/store.py",
                  "modules/coordination/cover.py", "modules/planning/service.py", "modules/planning/routes.py",
                  "modules/auth/password.py", "modules/auth/routes.py", "modules/visits/schema.py",
-                 "modules/visits/location.py"):
+                 "modules/visits/location.py", "modules/visits/live.py"):
         dest = target / "backend/src" / file
         dest.parent.mkdir(parents=True, exist_ok=True)
         copy2(FIELD / file, dest)

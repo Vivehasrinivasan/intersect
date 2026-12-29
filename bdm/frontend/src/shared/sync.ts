@@ -1,6 +1,6 @@
 import { openDB } from 'idb'
 import { useEffect, useRef, useState } from 'react'
-import { coverDays, localDay, type Change, type Pack, type Profile, type Reply, type Visit } from './models'
+import { coverDays, localDay, type Change, type Fix, type Pack, type Profile, type Reply, type Visit } from './models'
 
 // Leave the previous demo store isolated so an old draft cannot reach this database.
 const db = openDB('beatline-postgres', 1, {
@@ -54,6 +54,16 @@ export async function loginOptions() {
 
 export function sendCoverRequest(payload:{id:string;day:string;outlets:string[];reason:string}) {
   return api('cover-requests', payload)
+}
+
+type VisitKey = Pick<Visit, 'code' | 'started'>
+
+export function shareLiveCheckIn({code,started}:VisitKey, card:string, fix:Fix) {
+  return api<{expires:string}>('live-check-in', {code,started,card,fix})
+}
+
+export function endLiveCheckIn({code,started}:VisitKey) {
+  return api('live-check-in/end', {code,started})
 }
 
 export async function shareCoverLocation(actor:string, cancel:AbortSignal) {

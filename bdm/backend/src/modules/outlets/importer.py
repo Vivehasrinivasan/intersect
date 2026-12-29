@@ -152,21 +152,25 @@ def empty_snapshot(connection):
 
 if __name__ == "__main__":
     parser = ArgumentParser(description="Import the outlet and billing snapshot into PostgreSQL.")
-    parser.add_argument("--if-empty", action="store_true", help="Seed an empty bdm database during local setup.")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--if-empty", action="store_true", help="Seed an empty bdm database during local setup.")
+    mode.add_argument("--schema-only", action="store_true", help="Create missing tables without changing imported data.")
     args = parser.parse_args()
     try:
         with engine.begin() as connection:
             database_name = connection.scalar(text("select current_database()"))
-            if args.if_empty and database_name != "bdm":
-                raise SystemExit("First-run setup requires the PostgreSQL database named bdm.")
+            if (args.if_empty or args.schema_only) and database_name != "bdm":
+                raise SystemExit("Setup requires the PostgreSQL database named bdm.")
             Base.metadata.create_all(connection)
             counts = None
-            if not args.if_empty or empty_snapshot(connection):
+            if not args.schema_only and (not args.if_empty or empty_snapshot(connection)):
                 with Session(connection) as session, session.begin():
                     counts = load(session)
     except (SQLAlchemyError, OSError, KeyError, ValueError) as error:
         raise SystemExit(f"Import failed ({type(error).__name__}). Check the database access and source files.") from None
-    if counts is None:
+    if args.schema_only:
+        print("BDM schema ready. Existing data was preserved.")
+    elif counts is None:
         print("Preserved the existing BDM database. Use the manual import to refresh the snapshot.")
     else:
         print(f"Source data committed to {database_name}. {counts}")
