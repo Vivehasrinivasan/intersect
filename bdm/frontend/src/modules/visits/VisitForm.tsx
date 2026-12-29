@@ -1,0 +1,499 @@
+import { useState, useRef, useEffect } from 'react'
+import { Camera, LocateFixed, Check, ArrowRight, MapPin } from 'lucide-react'
+import { comparison, localDay, periodName, type Shop, type Visit } from '../../shared/models'
+import type { Field } from '../../shared/sync'
+
+const prompts: Record<string, string[]> = {
+  'General Trade': [
+    'How did unit purchases change?',
+    'What held back the last sale?',
+    'Offer or training needed',
+    'Payment outcome',
+    'Next order',
+  ],
+  'Mobile Specialist': [
+    'How did purchases change?',
+    'Any missing models or variants?',
+    'Stock or demo support',
+    'Payment outcome',
+    'Variants to replenish',
+  ],
+  'Premium Reseller': [
+    'How did units and value change?',
+    'Any display or conversion issues?',
+    'Demo or display support',
+    'Payment or dispute',
+    'Next model mix',
+  ],
+  'Multi-Yard': [
+    'Which branch did you review?',
+    'Is stock at the right branch?',
+    'Transfer or supply plan',
+    'Branch payment outcome',
+    'Order and receiving location',
+  ],
+}
+
+export function beginVisit(s: Shop, outcome = 'Owner'): Visit {
+  const { current, prior, prev } = comparison(s)
+  const review = s.recovery
+    ? 'Reviewed break in billing'
+    : s.type === 'Multi-Yard'
+      ? ''
+      : current && prior
+        ? periodName(prev) +
+          ' ' +
+          prior.units +
+          ' → ' +
+          periodName(s.period) +
+          ' ' +
+          current.units +
+          ' units'
+        : 'Reviewed purchase history'
+  return {
+    kind: 'visit',
+    code: s.code,
+    started: new Date().toISOString(),
+    finished: '',
+    outcome,
+    fix: null,
+    card: '',
+    exception: '',
+    review,
+    blocker: '',
+    action: '',
+    assignee: 'BDM',
+    due: null,
+    payment: 'None',
+    amount: 0,
+    reference: '',
+    order: '',
+    quantity: 0,
+    no_order: '',
+    recap: 'Unavailable',
+  }
+}
+
+async function readCard(file: File) {
+  const { default: decode } = await import('jsqr')
+  const image = await createImageBitmap(file)
+  const ratio = Math.min(1, 1200 / Math.max(image.width, image.height))
+  const canvas = document.createElement('canvas')
+  canvas.width = image.width * ratio
+  canvas.height = image.height * ratio
+  const context = canvas.getContext('2d')!
+  context.drawImage(image, 0, 0, canvas.width, canvas.height)
+  image.close()
+  const data = context.getImageData(0, 0, canvas.width, canvas.height)
+  const code = decode(data.data, data.width, data.height)?.data
+  if (!code || code.length > 500)
+    throw Error('Cannot read this card. Retake the photo or enter its code.')
+  return code
+}
+export function VisitForm({
+  field,
+  shop,
+  done,
+}: {
+  field: Field
+  shop: Shop
+  done: (saved: boolean) => void
+}) {
+  const v = field.draft!
+  const [message, setMessage] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [confirm, setConfirm] = useState(false)
+  const [locating, setLocating] = useState(false)
+  const latest = useRef(v)
+  const active = useRef(true)
+  useEffect(() => {
+    if (!v.fix && v.outcome === 'Owner' && Date.now() - Date.parse(v.started) < 3000) locate()
+    return () => {
+      active.current = false
+    }
+  }, [])
+  function edit(changes: Partial<Visit>) {
+    latest.current = { ...latest.current, ...changes }
+    void field.saveDraft(latest.current)
+  }
+  function locate() {
+    if (!navigator.geolocation) return setMessage('Location unavailable. Add an exception below.')
+    setLocating(true)
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        if (!active.current) return
+        setLocating(false)
+        const { latitude: lat, longitude: lng, accuracy } = position.coords
+        edit({ fix: { lat, lng, accuracy, captured: new Date(position.timestamp).toISOString() } })
+        setMessage('')
+      },
+      () => {
+        setLocating(false)
+        setMessage('Location unavailable. Choose an exception below.')
+      },
+      { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 },
+    )
+  }
+  const conversation = ['Staff', 'Owner'].includes(v.outcome)
+  const call = v.outcome === 'Call'
+  const scheduleChange = ['Skipped', 'Cover request'].includes(v.outcome)
+  const labels = prompts[shop.type] || prompts['General Trade']
+  const needsTask = !conversation || v.payment === 'Promised' || !!v.action.trim() || !!v.due
+  const allowOrder = !!shop.status && !['hold', 'inactive'].includes(shop.status)
+  const noHistory = !Object.keys(shop.billing).length
+  const tasks = (
+    <div className="fields">
+      <input
+        aria-label="Next action"
+        required={needsTask}
+        maxLength={500}
+        placeholder={needsTask ? 'What happens next?' : 'Next step, if agreed'}
+        value={v.action}
+        onChange={(e) => edit({ action: e.target.value })}
+      />
+      <div className="split">
+        <label>
+          Assigned to
+          <select
+            disabled={v.outcome === 'Cover request'}
+            value={v.assignee}
+            onChange={(e) => edit({ assignee: e.target.value })}
+          >
+            <option>BDM</option>
+            <option>Manager</option>
+          </select>
+        </label>
+        <label>
+          Due date
+          <input
+            type="date"
+            required={needsTask}
+            min={localDay(v.started)}
+            value={v.due || ''}
+            onChange={(e) => edit({ due: e.target.value || null })}
+          />
+        </label>
+      </div>
+    </div>
+  )
+  async function finish() {
+    setBusy(true)
+    active.current = false
+    try {
+      const payload = { ...v, finished: new Date().toISOString() }
+      if (!conversation) {
+        payload.review = ''
+        payload.blocker = ''
+      }
+      if (scheduleChange || call) {
+        payload.fix = null
+        payload.card = ''
+      }
+      await field.submit(payload)
+      done(true)
+    } catch {
+      active.current = true
+      setMessage('Unable to save. Check available storage and retry.')
+      setBusy(false)
+    }
+  }
+  if (confirm)
+    return (
+      <section className="fields">
+        <h2>Visit recap</h2>
+        <p>
+          {shop.name} · {v.outcome}
+        </p>
+        {conversation && (
+          <>
+            <b>{v.review}</b>
+            <p>{v.blocker}</p>
+            <p>
+              Payment · {v.payment} {v.amount || ''} {v.reference}
+            </p>
+            <p>
+              {v.quantity
+                ? 'Order request · ' + v.quantity + ' × ' + v.order
+                : 'No order · ' + v.no_order}
+            </p>
+          </>
+        )}
+        {v.action && (
+          <p>
+            {v.assignee} · {v.action} by {v.due}
+          </p>
+        )}
+        {conversation && (
+          <label>
+            Retailer response · recorded by you
+            <select value={v.recap} onChange={(e) => edit({ recap: e.target.value })}>
+              {['Unavailable', 'Agreed', 'Declined', 'Disputed'].map((x) => (
+                <option key={x}>{x}</option>
+              ))}
+            </select>
+          </label>
+        )}
+        {message && <p role="alert">{message}</p>}
+        <button className="primary" disabled={busy} onClick={finish}>
+          <Check />
+          {scheduleChange ? 'Save change' : call ? 'Finish call' : 'Finish visit'}
+        </button>
+        <button onClick={() => setConfirm(false)}>Edit answers</button>
+      </section>
+    )
+  return (
+    <form
+      className="fields"
+      onSubmit={(e) => {
+        e.preventDefault()
+        setMessage('')
+        setConfirm(true)
+        e.currentTarget.closest('dialog')?.scrollTo(0, 0)
+      }}
+    >
+      <label>
+        Visit outcome
+        <select
+          value={v.outcome}
+          onChange={(e) =>
+            edit({
+              outcome: e.target.value,
+              quantity: 0,
+              order: '',
+              amount: 0,
+              payment: 'None',
+              reference: '',
+              no_order: '',
+              recap: 'Unavailable',
+              assignee: e.target.value === 'Cover request' ? 'Manager' : 'BDM',
+              exception: '',
+            })
+          }
+        >
+          {[
+            'Owner',
+            'Staff',
+            'Closed',
+            'Unavailable',
+            'Wrong address',
+            'Call',
+            'Skipped',
+            'Cover request',
+          ].map((x) => (
+            <option key={x} value={x}>
+              {['Owner', 'Staff'].includes(x) ? 'Spoke to ' + x.toLowerCase() : x}
+            </option>
+          ))}
+        </select>
+      </label>
+      {scheduleChange && (
+        <label>
+          Reason
+          <input
+            required
+            maxLength={500}
+            value={v.exception}
+            onChange={(e) => edit({ exception: e.target.value })}
+          />
+        </label>
+      )}
+      {!call && !scheduleChange && (
+        <section className="evidence fields">
+          <strong>
+            <MapPin size={16} />{' '}
+            {shop.shared || shop.nearby
+              ? 'Nearby counters · check shop code'
+              : shop.pin
+                ? 'Check in at the counter'
+                : 'Master pin missing'}
+          </strong>
+          <div className="split">
+            <button type="button" disabled={locating} onClick={locate}>
+              <LocateFixed />
+              {locating
+                ? 'Locating…'
+                : v.fix
+                  ? '± ' + Math.ceil(v.fix.accuracy) + ' m'
+                  : 'Get location'}
+            </button>
+            <label className="button">
+              <Camera />
+              Scan card
+              <input
+                className="hidden"
+                type="file"
+                accept="image/*"
+                capture="environment"
+                onChange={async (e) => {
+                  const file = e.target.files?.[0]
+                  if (file)
+                    try {
+                      const card = await readCard(file)
+                      if (active.current) edit({ card })
+                      setMessage('')
+                    } catch (err) {
+                      setMessage(String(err))
+                    }
+                }}
+              />
+            </label>
+          </div>
+          <input
+            maxLength={500}
+            placeholder="Shop card code, if available"
+            aria-label="Counter card"
+            value={v.card}
+            onChange={(e) => edit({ card: e.target.value })}
+          />
+          <select
+            aria-label="Exception reason"
+            required={!v.card || !v.fix || !shop.pin || shop.nearby || shop.shared}
+            value={v.exception}
+            onChange={(e) => edit({ exception: e.target.value })}
+          >
+            <option value="">Exception reason if proof is missing</option>
+            {[
+              'Card unavailable',
+              'GPS unavailable or inaccurate',
+              'Shared location',
+              'Missing pin',
+              'Merchant declined',
+              'Other · request review',
+            ].map((x) => (
+              <option key={x}>{x}</option>
+            ))}
+          </select>
+          <small>Server checks the card and location after sync. Exceptions go to review.</small>
+          {message && <small role="alert">{message}</small>}
+        </section>
+      )}
+      {conversation ? (
+        <>
+          <label>
+            1 ·{' '}
+            {shop.recovery
+              ? 'What changed since the last order?'
+              : noHistory
+                ? 'Does this shop sell iPhones?'
+                : labels[0]}
+            <input
+              required
+              maxLength={500}
+              value={v.review}
+              onChange={(e) => edit({ review: e.target.value })}
+            />
+          </label>
+          <label>
+            2 · {labels[1]}
+            <input
+              required
+              maxLength={500}
+              placeholder="Stock, price, demand…"
+              value={v.blocker}
+              onChange={(e) => edit({ blocker: e.target.value })}
+            />
+          </label>
+          <div className="chips">
+            {['Stock shortage', 'Low demand', 'Margin', 'No blocker'].map((x) => (
+              <button type="button" key={x} onClick={() => edit({ blocker: x })}>
+                {x}
+              </button>
+            ))}
+          </div>
+          <strong>3 · {labels[2]}</strong>
+          {tasks}
+          <label>
+            4 · {labels[3]}
+            <select
+              value={v.payment}
+              onChange={(e) => edit({ payment: e.target.value, amount: 0, reference: '' })}
+            >
+              <option value="None">No payment</option>
+              <option>Reported</option>
+              <option>Promised</option>
+              <option>Disputed</option>
+            </select>
+          </label>
+          {v.payment !== 'None' && (
+            <>
+              <input
+                required={v.payment !== 'Disputed'}
+                type="number"
+                placeholder="Amount in ₹"
+                aria-label="Amount"
+                min="1"
+                max="999999999"
+                value={v.amount || ''}
+                onChange={(e) => edit({ amount: +e.target.value })}
+              />
+              <input
+                placeholder="Reference or dispute note"
+                maxLength={500}
+                aria-label="Reference"
+                value={v.reference}
+                onChange={(e) => edit({ reference: e.target.value })}
+              />
+              <small>Pending reconciliation · outstanding balance unavailable</small>
+            </>
+          )}
+          <strong>5 · {labels[4]}</strong>
+          {allowOrder ? (
+            <div className="split">
+              <input
+                maxLength={500}
+                aria-label="Model"
+                required={v.quantity > 0}
+                placeholder="Model / variant"
+                value={v.order}
+                onChange={(e) => edit({ order: e.target.value })}
+              />
+              <input
+                type="number"
+                min="1"
+                max="9999"
+                required={!!v.order}
+                aria-label="Units"
+                placeholder="Units"
+                value={v.quantity || ''}
+                onChange={(e) => edit({ quantity: +e.target.value, no_order: '' })}
+              />
+            </div>
+          ) : (
+            <small>Account needs review before orders.</small>
+          )}
+          {!v.quantity && (
+            <input
+              maxLength={500}
+              required
+              aria-label="No order reason"
+              placeholder="Reason for no order"
+              value={v.no_order}
+              onChange={(e) => edit({ no_order: e.target.value })}
+            />
+          )}
+        </>
+      ) : (
+        <>
+          <strong>{call ? 'Call notes and next step' : 'Retry plan'}</strong>
+          {tasks}
+        </>
+      )}
+      <button className="primary" disabled={locating}>
+        Review recap
+        <ArrowRight />
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          if (window.confirm('Discard this visit draft?')) {
+            active.current = false
+            void field.saveDraft()
+            done(false)
+          }
+        }}
+      >
+        Discard draft
+      </button>
+    </form>
+  )
+}

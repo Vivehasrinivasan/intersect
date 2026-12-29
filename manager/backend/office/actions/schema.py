@@ -1,0 +1,21 @@
+from datetime import date
+from typing import Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class Action(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    id: UUID
+    thread: str = Field(min_length=1, max_length=500)
+    revision: int = Field(ge=0)
+    code: str
+    rep: str
+    visit: str = ""
+    category: Literal["Review", "Promise", "Task", "Master", "Order", "Collection", "Cover"]
+    change: Literal["Assign", "Acknowledge", "Start", "Reply", "Return", "Resolve", "Confirm",
+                    "Reopen", "Cancel", "Accept exception", "Unresolved", "Request correction",
+                    "Accept order", "Reconcile", "Dispute"]
+    note: str = Field(min_length=1, max_length=500)
+    due: date | None = None

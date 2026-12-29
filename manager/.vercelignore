@@ -1,0 +1,11 @@
+**/.env*
+.staging/**
+**/.venv/**
+**/*.db*
+**/node_modules/**
+**/__pycache__/**
+**/.pytest_cache/**
+**/dist/**
+.test-tools/**
+**/*.csv
+backend/tests/**

@@ -1,0 +1,10 @@
+node_modules/
+.test-tools/
+dist/
+.venv/
+__pycache__/
+*.db*
+.env
+.vercel/
+.pytest_cache/
+*.tsbuildinfo

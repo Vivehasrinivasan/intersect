@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Field visits · Website architecture</title>
+  <style>
+    * {box-sizing:border-box}
+    body {margin:0; background:#f5f5f5; color:#2d3142; font-family:Geist,system-ui,sans-serif}
+    main {margin:4vh auto; width:min(100%,1344px); padding:0 24px}
+    .diagram-container {overflow-x:auto; width:100%}
+    svg {width:100%; min-width:1280px; display:block}
+    h1 {font:400 28px 'Instrument Serif',Georgia,serif; margin:6px 0}
+    p {max-width:84ch; font-size:14px; line-height:1.6; color:#4f5d75}
+    text {font:600 12px Geist,system-ui,sans-serif; fill:#2d3142}
+    .sub,.tag,.edge {font:9px 'Geist Mono',Consolas,monospace; fill:#4f5d75}
+    .tag,.edge {font-size:8px; letter-spacing:1px}
+    .edge {text-anchor:middle}
+    .tag {font-weight:600}
+    .box {stroke:#4f5d75; fill:#fff}
+    .server {fill:#f9eae5;stroke:#bf4520;stroke-width:1.6}
+    .divider {stroke:#bfc0c0}
+    .request {stroke:#2e5aa8;marker-end:url(#arrow-link)}
+    .write {stroke:#4f5d75;marker-end:url(#arrow)}
+    .reply {stroke:#4f5d75;marker-end:url(#arrow);stroke-dasharray:5 4}
+    @media print {.diagram-container {overflow:visible} svg {min-width:0}}
+  </style>
+</head>
+<body>
+<main>
+  <h1>How a field visit reaches both inboxes</h1>
+  <p>The BDM can work offline. After sync, one service checks the evidence, assigns follow-ups and returns decisions to the people responsible.</p>
+  <div class="diagram-container" tabindex="0" aria-label="Scrollable architecture diagram">
+  <svg viewBox="0 0 1280 720" role="img" aria-labelledby="architecture-title architecture-desc" xmlns="http://www.w3.org/2000/svg">
+    <title id="architecture-title">Field visit website architecture</title>
+    <desc id="architecture-desc">The field app, manager dashboard and retailer confirmation page exchange data through a single API backed by PostgreSQL, private evidence storage and a background worker.</desc>
+    <defs>
+      <marker id="arrow" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L8 4L0 8Z" fill="#4f5d75"/></marker>
+      <marker id="arrow-accent" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L8 4L0 8Z" fill="#bf4520"/></marker>
+      <marker id="arrow-link" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L8 4L0 8Z" fill="#2e5aa8"/></marker>
+    </defs>
+    <rect width="1280" height="720" fill="#f5f5f5"/>
+    <rect x="416" y="40" width="824" height="584" rx="8" fill="#ececec" stroke="#bfc0c0" stroke-dasharray="5 4"/>
+    <text class="tag" x="48" y="72">BROWSER CLIENTS</text>
+    <text class="tag" x="480" y="72">HTTPS APPLICATION</text>
+    <text class="tag" x="944" y="72">PRIVATE SERVICES</text>
+    <line class="request" x1="304" y1="144" x2="480" y2="144" stroke-width="1.4"/>
+    <rect x="340" y="124" width="104" height="14" fill="#f5f5f5"/>
+    <text class="edge" x="392" y="134">VISITS</text>
+    <line class="reply" x1="480" y1="184" x2="304" y2="184" stroke-width="1.4"/>
+    <rect x="340" y="192" width="104" height="14" fill="#f5f5f5"/>
+    <text class="edge" x="392" y="202">BEAT + REPLIES</text>
+    <line class="write" x1="800" y1="144" x2="944" y2="144" stroke-width="1.4"/>
+    <rect x="820" y="124" width="104" height="14" fill="#ececec"/>
+    <text class="edge" x="872" y="134">COMMIT</text>
+    <line class="reply" x1="944" y1="184" x2="800" y2="184" stroke-width="1.4"/>
+    <rect x="820" y="192" width="104" height="14" fill="#ececec"/>
+    <text class="edge" x="872" y="202">READ</text>
+    <line class="request" x1="304" y1="312" x2="480" y2="312" stroke-width="1.4"/>
+    <rect x="340" y="292" width="104" height="14" fill="#f5f5f5"/>
+    <text class="edge" x="392" y="302">DECISIONS</text>
+    <line class="reply" x1="480" y1="352" x2="304" y2="352" stroke-width="1.4"/>
+    <rect x="340" y="360" width="104" height="14" fill="#f5f5f5"/>
+    <text class="edge" x="392" y="370">INBOX</text>
+    <line class="write" x1="800" y1="312" x2="944" y2="312" stroke-width="1.4"/>
+    <rect x="820" y="292" width="104" height="14" fill="#ececec"/>
+    <text class="edge" x="872" y="302">QUEUE JOB</text>
+    <line class="reply" x1="944" y1="352" x2="800" y2="352" stroke-width="1.4"/>
+    <rect x="820" y="360" width="104" height="14" fill="#ececec"/>
+    <text class="edge" x="872" y="370">RESULT</text>
+    <line class="request" x1="304" y1="480" x2="480" y2="480" stroke-width="1.4"/>
+    <rect x="340" y="460" width="104" height="14" fill="#f5f5f5"/>
+    <text class="edge" x="392" y="470">RESPONSE</text>
+    <line class="reply" x1="480" y1="520" x2="304" y2="520" stroke-width="1.4"/>
+    <rect x="340" y="528" width="104" height="14" fill="#f5f5f5"/>
+    <text class="edge" x="392" y="538">RECAP</text>
+    <line class="write" x1="800" y1="480" x2="944" y2="480" stroke-width="1.4"/>
+    <rect x="820" y="460" width="104" height="14" fill="#ececec"/>
+    <text class="edge" x="872" y="470">UPLOAD</text>
+    <line class="reply" x1="944" y1="520" x2="800" y2="520" stroke-width="1.4"/>
+    <rect x="820" y="528" width="104" height="14" fill="#ececec"/>
+    <text class="edge" x="872" y="538">RETRIEVE</text>
+    <rect class="box" x="48" y="104" width="256" height="120" rx="6"/>
+    <text class="tag" x="68" y="128">FIELD · PWA</text>
+    <text x="68" y="152">BDM phone</text>
+    <text class="sub" x="68" y="180">IndexedDB · beat and pending visits</text>
+    <text class="sub" x="68" y="196">Cached forms and QR lookup</text>
+    <rect class="box" x="48" y="272" width="256" height="120" rx="6"/>
+    <text class="tag" x="68" y="296">SUPERVISION · WEB</text>
+    <text x="68" y="320">Manager dashboard</text>
+    <text class="sub" x="68" y="348">Coverage, disputes and support</text>
+    <text class="sub" x="68" y="364">Assignment and review decisions</text>
+    <rect class="box" x="48" y="440" width="256" height="120" rx="6"/>
+    <text class="tag" x="68" y="464">OPTIONAL · WEB</text>
+    <text x="68" y="488">Retailer confirmation</text>
+    <text class="sub" x="68" y="516">One visit and its agreed recap</text>
+    <text class="sub" x="68" y="532">Confirm or dispute on own device</text>
+    <rect class="box" x="944" y="104" width="256" height="120" rx="6"/>
+    <text class="tag" x="964" y="128">DATABASE</text>
+    <text x="964" y="152">PostgreSQL + PostGIS</text>
+    <text class="sub" x="964" y="180">Outlet history, plans and visits</text>
+    <text class="sub" x="964" y="196">Tasks, audit events and job queue</text>
+    <rect class="box" x="944" y="272" width="256" height="120" rx="6"/>
+    <text class="tag" x="964" y="296">JOB RUNNER</text>
+    <text x="964" y="320">Background worker</text>
+    <text class="sub" x="964" y="348">Imports, beat proposals and retries</text>
+    <text class="sub" x="964" y="364">Reads jobs and commits results in SQL</text>
+    <rect class="box" x="944" y="440" width="256" height="120" rx="6"/>
+    <text class="tag" x="964" y="464">EVIDENCE</text>
+    <text x="964" y="488">Private object storage</text>
+    <text class="sub" x="964" y="516">Consented images with expiry</text>
+    <text class="sub" x="964" y="532">Access through authorized requests</text>
+    <rect class="server" x="480" y="104" width="320" height="456" rx="6"/>
+    <text class="tag" x="508" y="132">ONE DEPLOYABLE APPLICATION</text>
+    <text x="508" y="160">Django API and access control</text>
+    <text class="sub" x="508" y="188">Authenticate · check territory and version</text>
+    <text class="sub" x="508" y="204">Deduplicate each submitted operation</text>
+    <line class="divider" x1="508" x2="772" y1="240" y2="240"/>
+    <text x="508" y="276">Planning and territorial coverage</text>
+    <text class="sub" x="508" y="300">Rank needs · propose stops · publish beats</text>
+    <text x="508" y="352">Visits and evidence</text>
+    <text class="sub" x="508" y="376">Resolve shop · evaluate fix · record outcome</text>
+    <line class="divider" x1="508" x2="772" y1="412" y2="412"/>
+    <text x="508" y="456">Reviews and promises</text>
+    <text class="sub" x="508" y="484">Assign next action · append decisions</text>
+    <text class="sub" x="508" y="500">Publish changes to both inboxes</text>
+    <line class="divider" x1="48" x2="1240" y1="652" y2="652"/>
+    <line class="request" x1="48" x2="92" y1="684" y2="684"/>
+    <text class="sub" x="108" y="688">Browser request</text>
+    <line class="write" x1="340" x2="384" y1="684" y2="684"/>
+    <text class="sub" x="400" y="688">Internal operation</text>
+    <line class="reply" x1="660" x2="704" y1="684" y2="684"/>
+    <text class="sub" x="720" y="688">Response or asynchronous result</text>
+  </svg>
+  </div>
+  <p>The worker exchanges jobs through the database. Optional routing and messaging providers are described in the engineering plan. Offline visits appear on the dashboard only after the server acknowledges them.</p>
+</main>
+</body>
+</html>

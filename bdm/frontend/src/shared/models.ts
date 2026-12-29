@@ -1,0 +1,144 @@
+export interface Profile {
+  code: string
+  name: string
+  territory: string
+}
+export interface Shop {
+  code: string
+  name: string
+  owner: string
+  phone: string
+  type: string
+  status: string
+  pin: [number, number] | null
+  nearby: boolean
+  shared: boolean
+  eligible: boolean
+  history: { day: string; time: string; purpose: string; note: string }[]
+  billing: Record<string, { value: number; units: number }>
+  period: string
+  score: number
+  gap: number
+  reason: string
+  age: number | null
+  recovery: boolean
+  current: number
+  current_rank: number
+  gap_rank: number
+}
+export interface Fix {
+  lat: number
+  lng: number
+  accuracy: number
+  captured: string
+}
+export interface Visit {
+  kind: 'visit'
+  code: string
+  started: string
+  finished: string
+  outcome: string
+  fix: Fix | null
+  card: string
+  exception: string
+  review: string
+  blocker: string
+  action: string
+  assignee: string
+  due: string | null
+  payment: string
+  amount: number
+  reference: string
+  order: string
+  quantity: number
+  no_order: string
+  recap: string
+}
+export interface Shift {
+  start: string
+  end: string
+  breakMinutes: number
+  origin: string
+  destination: string
+}
+export interface Beat {
+  shifts: Record<string, Shift>
+  kind: 'beat'
+  week: string
+  revision: number
+  days: Record<string, string[]>
+  reason: string
+  appointments: Record<string, string>
+}
+export interface Resolution {
+  kind: 'resolve'
+  visit: string
+  note: string
+}
+export interface Thread {
+  thread: string
+  rep: string
+  owner: string
+  code: string
+  visit: string
+  category: string
+  revision: number
+  due: string
+  state: string
+  decision: string
+  messages: {actor: string; change: string; note: string; at: string}[]
+}
+export type Reply = { kind: 'reply'; thread: string; revision: number; change: string; note: string }
+export type Change = Beat | Visit | Resolution | Reply
+export interface Entry {
+  id: string
+  data: Change
+  result: { status: string; proximity?: string; card?: string }
+}
+export type VisitEntry = Entry & { data: Visit }
+export interface Pack {
+  threads?: Thread[]
+  managerIssue?: boolean
+  shifts: Beat['shifts']
+  rep: Profile
+  shops: Shop[]
+  today: string
+  week: string
+  days: Beat['days']
+  appointments: Beat['appointments']
+  revision: number
+  capacity: number
+  events: Entry[]
+  synced: string
+}
+
+export const localDay = (iso: string) =>
+  new Date(new Date(iso).getTime() + 19800000).toISOString().slice(0, 10)
+export const shift = (day: string, offset: number) =>
+  new Date(Date.parse(day) + offset * 86400000).toISOString().slice(0, 10)
+export const displayDate = (
+  day: string,
+  options: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short' },
+) => new Date(day).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', ...options })
+export const money = (n: number) => '₹' + new Intl.NumberFormat('en-IN').format(Math.round(n))
+export const periodName = (p: string) => displayDate(p + '-01', { month: 'short' })
+export function comparison(shop: Shop) {
+  const prev = shift(shop.period + '-01', -1).slice(0, 7)
+  const current = shop.billing[shop.period]
+  const prior = shop.billing[prev]
+  return { prev, prior, current, delta: current && prior ? current.units - prior.units : null }
+}
+export const directions = (s: Shop) =>
+  'https://www.google.com/maps/dir/?api=1&destination=' + s.pin?.join(',')
+export function visits(pack: Pack) {
+  return pack.events.filter((e): e is VisitEntry => e.data.kind === 'visit')
+}
+export function tasks(pack: Pack) {
+  const resolved = new Set(
+    pack.events.flatMap((e) => (e.data.kind === 'resolve' ? [e.data.visit] : [])),
+  )
+  return visits(pack)
+    .filter((e) => e.data.action && !resolved.has(e.id) &&
+      !pack.threads?.some(t => t.category === 'Promise' && t.visit === e.id))
+    .sort((a, b) => (a.data.due || '').localeCompare(b.data.due || ''))
+}

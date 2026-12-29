@@ -1,0 +1,11 @@
+node_modules/
+.staging/
+.test-tools/
+dist/
+.venv/
+__pycache__/
+*.db*
+.env
+.vercel/
+.pytest_cache/
+*.tsbuildinfo

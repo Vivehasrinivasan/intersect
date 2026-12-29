@@ -1,0 +1,25 @@
+# Private environment configuration at any depth
+.env
+.env.*
+!.env.example
+
+# Local private keys and credentials
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Local dependencies, builds, and tooling
+.venv/
+node_modules/
+dist/
+__pycache__/
+.pytest_cache/
+.vercel/
+.staging/
+.test-tools/
+*.tsbuildinfo
+
+# Local databases and their sidecar files
+*.db*
+*.sqlite*

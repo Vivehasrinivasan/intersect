@@ -1,0 +1,27 @@
+import os
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from pydantic import Field, SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+ROOT = Path(__file__).resolve().parents[2]
+IST = ZoneInfo("Asia/Kolkata")
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=ROOT / ".env", extra="ignore", hide_input_in_errors=True)
+    database_url: SecretStr = SecretStr("")
+    manager_database_url: SecretStr = SecretStr("")
+    session_secret: SecretStr = SecretStr("")
+    password_hashes: dict[str, str] = {}
+    shop_cards: dict[str, str] = {}
+    csv_directory: Path = Path("../..")
+    closed_month: str = ""
+    stops_per_day: int = Field(6, ge=1, le=25)
+    recovery_share: float = Field(.2, ge=0, le=1)
+
+
+settings = Settings(_env_file=None) if os.getenv("BEATLINE_OFFICE") else Settings()
+if len(set(settings.shop_cards.values())) != len(settings.shop_cards) or "" in settings.shop_cards.values():
+    raise RuntimeError("Each registered counter must have a distinct card")
