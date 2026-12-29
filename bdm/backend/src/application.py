@@ -18,12 +18,14 @@ from .shared.config import settings
 
 
 def create_app(*, local_accounts=False):
+    dropdown_login = local_accounts or settings.allow_dropdown_login
     signing_key = settings.session_secret.get_secret_value()
-    if len(signing_key) < 32 or (not local_accounts and not settings.password_hashes):
+    if len(signing_key) < 32 or (not dropdown_login and not settings.password_hashes):
         raise RuntimeError("Set SESSION_SECRET and PASSWORD_HASHES for hosted sign-in.")
 
     app = FastAPI(title="Intersect", docs_url=None, redoc_url=None)
     app.state.local_accounts = local_accounts
+    app.state.dropdown_login = dropdown_login
     app.add_middleware(GZipMiddleware, minimum_size=1024)
     app.add_middleware(SessionMiddleware, secret_key="local:" + signing_key if local_accounts else signing_key,
                        max_age=43200,

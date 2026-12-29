@@ -18,14 +18,14 @@ class Credentials(BaseModel):
 def current_rep(request: Request, db: Session = Depends(database)) -> Rep:
     code = request.session.get("code")
     rep = db.get(Rep, code) if code else None
-    if not rep or not rep.territory or (not request.app.state.local_accounts and code not in settings.password_hashes):
+    if not rep or not rep.territory or (not request.app.state.dropdown_login and code not in settings.password_hashes):
         raise HTTPException(401, "Please sign in again")
     return rep
 
 
 @router.get("/accounts")
 def accounts(request: Request, db: Session = Depends(database)):
-    if not request.app.state.local_accounts:
+    if not request.app.state.dropdown_login:
         return {"accounts": None}
     reps = db.scalars(select(Rep).where(Rep.territory != "").order_by(Rep.name, Rep.code))
     return {"accounts": [{"code": rep.code, "name": rep.name, "territory": rep.territory} for rep in reps]}
@@ -34,7 +34,7 @@ def accounts(request: Request, db: Session = Depends(database)):
 @router.post("/login")
 def login(body: Credentials, request: Request, db: Session = Depends(database)):
     code = body.code.strip()
-    if not request.app.state.local_accounts and not matches(body.password, settings.password_hashes.get(code, "")):
+    if not request.app.state.dropdown_login and not matches(body.password, settings.password_hashes.get(code, "")):
         raise HTTPException(401, "BDM account unavailable")
     rep = db.get(Rep, code)
     if not rep or not rep.territory:

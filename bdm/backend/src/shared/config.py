@@ -15,6 +15,7 @@ class Settings(BaseSettings):
     manager_database_url: SecretStr = SecretStr("")
     session_secret: SecretStr = SecretStr("")
     password_hashes: dict[str, str] = {}
+    allow_dropdown_login: bool = False
     shop_cards: dict[str, str] = {}
     csv_directory: Path = Path("../..")
     maps_directory: Path = Path("maps_data")
