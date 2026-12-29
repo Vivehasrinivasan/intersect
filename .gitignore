@@ -11,6 +11,7 @@
 
 # Local dependencies, builds, and tooling
 .venv/
+.venv.previous-*/
 node_modules/
 dist/
 __pycache__/
@@ -18,9 +19,15 @@ __pycache__/
 .vercel/
 .staging/
 .test-tools/
+/.intersect/
 *.tsbuildinfo
 
 # Local databases and their sidecar files
 *.db*
 *.sqlite*
-docs/handoff
+
+# Keep project documentation local except for the root README
+*.md
+!/README.md
+docs/
+/vercel readme/

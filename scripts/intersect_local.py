@@ -11,7 +11,7 @@ import time
 import webbrowser
 from http.client import HTTPConnection, HTTPException
 from pathlib import Path
-from secrets import token_urlsafe
+from secrets import token_hex, token_urlsafe
 
 ROOT = Path(__file__).resolve().parents[1]
 APPS = (
@@ -25,7 +25,7 @@ LOCAL_KEYS = {
     "SHOP_CARDS", "CSV_DIRECTORY", "CLOSED_MONTH", "STOPS_PER_DAY", "RECOVERY_SHARE",
 }
 DEFAULT_ENV_TEMPLATES = {
-    "bdm": "DATABASE_URL=\nMANAGER_DATABASE_URL=\nSESSION_SECRET=\nCSV_DIRECTORY=../..\n",
+    "bdm": "DATABASE_URL=\nMANAGER_DATABASE_URL=\nSESSION_SECRET=\nCSV_DIRECTORY=../../csvs\n",
     "manager": "DATABASE_URL=\nBDM_DATABASE_URL=\nMANAGER_NAME=Regional Manager\nMANAGER_SESSION_SECRET=\n",
 }
 REQUIRED_MODULES = (
@@ -60,16 +60,27 @@ def configure_files():
             pass
 
 
-def python_ready(role):
-    python = python_for(role)
+def python_check(python, code):
     if not python.is_file():
         return False
+    try:
+        return subprocess.run([python, "-I", "-c", code], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+    except OSError:
+        return False
+
+
+def compatible_python(python):
+    return python_check(python, "import sys; sys.exit(sys.version_info[:2] != (3, 12))")
+
+
+def python_ready(role):
+    python = python_for(role)
     check = (
         "import importlib.util, sys; "
         f"missing = [m for m in {REQUIRED_MODULES!r} if importlib.util.find_spec(m) is None]; "
-        "sys.exit(bool(missing))"
+        "sys.exit(sys.version_info[:2] != (3, 12) or bool(missing))"
     )
-    return subprocess.run([python, "-c", check], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+    return python_check(python, check)
 
 
 def frontend_deps_ready(role):
@@ -113,7 +124,11 @@ def install(existing=(), force=False):
         changed = True
         print(f"Preparing the {role} workspace...", flush=True)
         if need_python:
-            if not python.is_file():
+            if not compatible_python(python):
+                venv = backend / ".venv"
+                if python.exists() or (venv / "pyvenv.cfg").exists():
+                    # Keep the previous environment available if it used a different Python.
+                    venv.rename(backend / f".venv.previous-{token_hex(6)}")
                 base_python = getattr(sys, "_base_executable", sys.executable)
                 run([base_python, "-m", "venv", ".venv"], backend)
             run([python, "-m", "pip", "--disable-pip-version-check", "install", "-r", "requirements.txt"], backend)
@@ -249,7 +264,7 @@ def main(setup):
     if len(existing) == len(APPS):
         start(existing, env)
         return
-    lock_folder = ROOT / "bdm/backend/.venv"
+    lock_folder = ROOT / ".intersect"
     lock_folder.mkdir(parents=True, exist_ok=True)
     with (lock_folder / "intersect.lock").open("a+b") as lock:
         try:

@@ -52,7 +52,7 @@ def slugify(name: str) -> str:
 
 def territory_bboxes() -> dict[str, list[float]]:
     pts = defaultdict(list)
-    with (ROOT / "outlets.csv").open(encoding="utf-8-sig", newline="") as f:
+    with (ROOT / "csvs" / "outlets.csv").open(encoding="utf-8-sig", newline="") as f:
         for row in csv.DictReader(f):
             if not row.get("Latitude") or not row.get("Longitude"):
                 continue

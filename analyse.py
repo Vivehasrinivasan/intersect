@@ -10,7 +10,7 @@ from itertools import combinations
 from pathlib import Path
 from statistics import median
 
-ROOT = Path(__file__).resolve().parent
+CSV_DIRECTORY = Path(__file__).resolve().parent / "csvs"
 KEY = "Outlet Code"
 AS_OF = date(2026, 8, 1)
 MONTHS = [f"2026-{m:02}" for m in range(2, 8)]
@@ -22,7 +22,7 @@ ALIASES = {
 
 
 def read(name):
-    with (ROOT / name).open(encoding="utf-8-sig", newline="") as source:
+    with (CSV_DIRECTORY / name).open(encoding="utf-8-sig", newline="") as source:
         return list(csv.DictReader(source))
 
 
