@@ -338,10 +338,14 @@ async function main(){
         return result
       }
     }`)
+    await wait('Outlet number '+liveShop.code)
+    await fill('input[aria-label="Counter card"]','9837488')
+    await wait('The entered shop code does not match this counter.')
+    if(await ev('window.checkInStatus')!==422)throw Error('The unregistered number did not return a code mismatch')
     await fill('input[aria-label="Counter card"]',liveShop.code)
-    for(let i=0;i<35&&!await ev('!!window.checkInStatus');i++)await sleep(150)
+    await wait('Location shared with Manager')
     if(await ev('window.checkInStatus')!==200)throw Error('Entering the shop code did not publish the background reading')
-    if(await ev("!!document.querySelector('.evidence [role=alert], .evidence [role=status]')"))throw Error('Live check-in added feedback to the BDM form')
+    if(await ev("document.querySelector('.evidence').innerText.includes('GPS uncertain')"))throw Error('Live check-in displayed the Manager GPS assessment to the BDM')
     const revisionSession=await cookie(8198)
     const revisionPack=await fixtureApi(8198,revisionSession,'field-pack')
     const secondStop=revisionPack.shops.find(s=>!s.cover&&s.eligible&&s.name!==liveShop.name)

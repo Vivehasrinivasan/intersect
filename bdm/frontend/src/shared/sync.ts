@@ -10,7 +10,7 @@ const db = openDB('beatline-postgres', 1, {
   },
 })
 type Pending = { id: string; actor: string; data: Change; issue?:string }
-class ApiError extends Error {
+export class ApiError extends Error {
   constructor(
     public status: number,
     message: string,

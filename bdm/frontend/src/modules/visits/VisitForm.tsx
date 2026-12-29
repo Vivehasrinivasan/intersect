@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect } from 'react'
 import { Camera, LocateFixed, Check, ArrowRight, MapPin } from 'lucide-react'
 import { displayDate, localDay, shift, type Fix, type Shop, type Visit } from '../../shared/models'
-import { endLiveCheckIn, shareLiveCheckIn, type Field } from '../../shared/sync'
+import { ApiError, endLiveCheckIn, shareLiveCheckIn, type Field } from '../../shared/sync'
 import { ReviewQuestions } from './ReviewQuestions'
 import { BillingTable } from '../outlets/BillingTable'
 
@@ -98,6 +98,7 @@ export function VisitForm({
   const v = field.draft!
   const [message, setMessage] = useState('')
   const [evidenceMessage,setEvidenceMessage]=useState('')
+  const [checkInMessage,setCheckInMessage]=useState('')
   const [busy, setBusy] = useState(false)
   const [confirm, setConfirm] = useState(false)
   const [locating, setLocating] = useState(false)
@@ -123,6 +124,7 @@ export function VisitForm({
     clearTimeout(shareTimer.current)
     const draft = latest.current
     const attempt = ++liveAttempt.current
+    if (active.current) setCheckInMessage('')
     if (mayBeLive.current) {
       mayBeLive.current = false
       liveQueue.current = liveQueue.current.then(() => endLiveCheckIn(draft)).catch(() => {
@@ -152,6 +154,7 @@ export function VisitForm({
   }
   async function locate(visible = true, attempt?: number) {
     if (visible) setLocating(true)
+    if (attempt !== undefined && latest.current.card.trim()) setCheckInMessage('Checking code…')
     const saved = latest.current.fix
     const fix = !visible && saved && Math.abs(Date.now() - Date.parse(saved.captured)) <= 10_000
       ? saved : await readLocation().catch(() => null)
@@ -160,17 +163,33 @@ export function VisitForm({
       setLocating(false)
       setEvidenceMessage(fix ? '' : 'Location unavailable. Choose an exception below.')
     }
-    if (!fix || (!visible && attempt !== liveAttempt.current)) return
+    if (!fix) {
+      if (attempt !== undefined && attempt === liveAttempt.current && latest.current.card.trim()) {
+        setCheckInMessage('Location not shared. Try Refresh location.')
+      }
+      return
+    }
+    if (!visible && attempt !== liveAttempt.current) return
     if (fix !== latest.current.fix) edit({ fix })
     const draft = latest.current
     const card = draft.card.trim()
-    if (attempt === undefined || !card || !navigator.onLine ||
+    if (attempt === undefined || attempt !== liveAttempt.current || !card ||
         ['Call', 'Skipped', 'Cover request'].includes(draft.outcome)) return
+    if (!navigator.onLine) {
+      setCheckInMessage('Offline · location not shared')
+      return
+    }
     liveQueue.current = liveQueue.current.then(async () => {
       if (attempt !== liveAttempt.current) return
       mayBeLive.current = true
       await shareLiveCheckIn(draft, card, fix)
-    }).catch(() => { /* Live sharing never blocks the saved visit. */ })
+      if (active.current && attempt === liveAttempt.current) setCheckInMessage('Location shared with Manager')
+    }).catch(error => {
+      if (active.current && attempt === liveAttempt.current) {
+        setCheckInMessage(error instanceof ApiError && error.status < 500
+          ? error.message : 'Could not share location. Try Refresh location.')
+      }
+    })
   }
   function refreshLocation() {
     clearTimeout(shareTimer.current)
@@ -374,9 +393,11 @@ export function VisitForm({
             maxLength={500}
             placeholder="Enter shop number or registered card code"
             aria-label="Counter card"
+            aria-describedby="visit-shop-code-hint"
             value={v.card}
             onChange={(e) => edit({ card: e.target.value })}
           /></label>
+          <small id="visit-shop-code-hint">Outlet number <strong>{shop.code}</strong> · Use the registered card if enrolled.</small>
           <div className="split evidence-actions">
             <button type="button" disabled={locating} onClick={refreshLocation}>
               <LocateFixed />
@@ -407,7 +428,7 @@ export function VisitForm({
           </div>
           <div className="evidence-readout">
             <small>{v.fix?'Location captured · ±'+Math.ceil(v.fix.accuracy)+' m':'Location pending'}</small>
-            <small>{v.card?'Shop code entered':'Shop code pending'}</small>
+            <small aria-live="polite">{checkInMessage || (v.card?'Shop code entered':'Shop code pending')}</small>
           </div>
           <label>Exception reason<select
             aria-label="Exception reason"
@@ -427,7 +448,7 @@ export function VisitForm({
               <option key={x}>{x}</option>
             ))}
           </select></label>
-          <small>Entering the code shares a location reading with the manager for up to 15 minutes. Enrolled outlets require their card code.</small>
+          <small>A matching code shares one location reading with the manager for up to 15 minutes.</small>
           {codeMismatch && <small role="alert">This code belongs to a different outlet. Submitting will auto-cancel this visit.</small>}
           {evidenceMessage && <small role="alert">{evidenceMessage}</small>}
         </section>

@@ -65,7 +65,7 @@ Billing measures what an outlet bought from the distributor. The CSVs provide no
 
 ### 3. Run a short conversation and record the outcome
 
-1. Open the correct shop and start a visit. Enter its shop number or scan its registered card. The app checks the code and shares a location reading in the background when online. Enrolled shops require their card code. You can continue the survey while the check runs. If the device cannot capture a location, choose an exception reason and continue.
+1. Open the correct shop and start a visit. Enter the outlet number shown under the input or scan its registered card if the shop is enrolled. The app checks the code in the background and confirms when it shares the location with Manager. If the code is rejected, check the shown number or use the registered card. You can continue the survey while the check runs. If the device cannot capture a location, choose an exception reason and continue.
 2. Choose the actual outcome. A closed shop or unavailable contact uses a shorter retry path. A remote call has its own outcome. An owner or staff conversation opens the outlet-specific checklist.
 3. Review the purchase figures and choose the previous and current comparison dates. Enter the observed change in plain language. Record the blocker, agreed support, payment or promise, and next requested order. Give a promised action an owner and a due date, then record the retailer's response to the recap as observed by the BDM.
 4. Save the visit. Billing figures drive numeric reports and priority. The BDM's text explains what happened and what to do next.
@@ -119,7 +119,7 @@ The templates cover the same five parts of the conversation, with prompts tailor
 
 ### Live check-in from shop code to survey review
 
-1. **BDM enters or scans the code.** The BDM opens the outlet visit and enters its shop number or scans its registered counter card. The app checks the code in the background and shares one recent device location when online. The BDM can keep filling in the survey without waiting for the manager or handling a live GPS warning.
+1. **BDM enters or scans the code.** The BDM uses the outlet number shown on the visit form or the registered counter card for an enrolled outlet. The app checks the code in the background and shares one recent device location when online. The form confirms when the reading is shared or explains why it could not be sent. The manager handles GPS accuracy as part of the evidence review.
 2. **Manager checks the live reading.** Open **Daily beats → Live** for today and select the outlet to see the BDM, matched identifier, device coordinates, capture time, and reported accuracy. The list refreshes about every five seconds while open. Weak GPS, an out-of-range reading, or a missing outlet pin is labelled in this view.
 3. **Manager compares the two points.** Select **Find diff** when the outlet has a saved pin. It shows straight-line distance and the estimated range after allowing for reported GPS accuracy. For example, a reading 65 m from the pin with ±30 m accuracy could be 35–95 m away. That range overlaps the 50 m boundary, so the manager sees **GPS uncertain**.
 4. **BDM submits and the manager decides.** The live entry clears after the visit syncs or is discarded online and otherwise expires after 15 minutes. Open the submitted survey and select **Check GPS evidence** to review the recorded fix and decide whether to accept an exception, ask for clarification, or request a pin correction. An offline visit follows the normal saved-draft and sync flow.
