@@ -213,6 +213,8 @@ function CoverReview({id,today,close,done}:{id:string;today:string;close:()=>voi
       {error&&<div role="alert" className="cover-save-error"><p>{error}</p>
         <button disabled={busy} onClick={()=>{setOutlet(undefined);setAdding(false);setReload(n=>n+1)}}>Reload request</button></div>}
       {row&&(editable||row.state==='Pending')&&<div className="cover-review-footer">
+        {row.state==='Pending'&&<small className="cover-footer-hint">{picked.some(([,rep])=>!rep)
+          ?'Choose a BDM for each selected outlet.' : !note.trim()?'Add a manager note if you need to decline.':''}</small>}
         {row.state==='Pending'&&<button disabled={busy||!note.trim()} onClick={()=>void save('decline')}>Decline request</button>}
         {editable&&<button className="primary" disabled={busy||picked.some(([,rep])=>!rep)||(row.state==='Pending'&&!picked.length)}
           onClick={()=>void save('assign')}>{busy?'Saving…':row.state==='Pending'?'Approve and assign':'Save assignments'}</button>}

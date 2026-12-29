@@ -168,10 +168,17 @@ def test_edit_visit_notes_and_extra_questions(pair):
     assert field.post("/api/sync", json=event).is_success
     edit = {"id":str(uuid4()), "actor":"BDM002", "data":dict(kind="visit_note", visit=event["id"],
         review="Corrected purchase review", blocker="Supply", questions=[{"question":"Which model?","answer":"128 GB"}])}
-    assert field.post("/api/sync", json=edit).is_success
+    assert field.post("/api/sync", json=edit).status_code == 403
+    review = next(t for t in manager.get("/api/overview").json()["threads"] if t["category"] == "Review")
+    assert manager.post("/api/actions", json=command(review, "Return report")).is_success
+    change = edit["data"]
+    amended = dict(actor="BDM002", id=str(uuid4()), data=dict(kind="reply", thread=review["thread"],
+                   revision=1, change="Correct", note="Updated from the owner’s recap",
+                   correction=dict(kind="report", review=change["review"], blocker=change["blocker"], questions=change["questions"])))
+    assert field.post("/api/sync", json=amended).is_success
     row = manager.get("/api/overview").json()["visits"][0]
-    assert row["data"]["review"] == edit["data"]["review"] and row["notes_updated"]
-    assert row["data"]["questions"] == edit["data"]["questions"]
+    assert row["data"]["review"] == change["review"] and row["amended_at"]
+    assert row["data"]["questions"] == change["questions"]
     report = next(item for item in field.get("/api/field-pack").json()["reports"] if item["id"] == event["id"])
     assert report["data"]["questions"] == edit["data"]["questions"]
     assert field.post("/api/sync", json=event).is_success

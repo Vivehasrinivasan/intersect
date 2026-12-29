@@ -13,7 +13,7 @@ export function CoverForm({pack,done}:{pack:Pack;done:()=>void}) {
   const retry=useRef({signature:'',id:''})
   const owned=pack.shops.filter(s=>!s.cover&&s.eligible)
   const matches=owned.filter(s=>[s.name,s.type,s.territory,s.owner].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
-    .sort((a,b)=>Number(picked.includes(b.code))-Number(picked.includes(a.code))||a.name.localeCompare(b.name))
+    .sort((a,b)=>a.name.localeCompare(b.name)||a.owner.localeCompare(b.owner))
   return <form className="cover-form" onSubmit={async event=>{
     event.preventDefault()
     if(busy||!picked.length||!reason.trim())return

@@ -5,10 +5,8 @@ import { createRoot } from 'react-dom/client'
 import { Suspense, lazy, useEffect, useRef, useState } from 'react'
 import {
   ArrowRight,
-  CalendarDays,
   CalendarRange,
   ChevronDown,
-  ChevronLeft,
   ChevronRight,
   CircleCheck,
   CloudCheck,
@@ -50,8 +48,9 @@ import { shareCoverLocation, type Field, useField } from './shared/sync'
 import { Detail } from './modules/outlets/Details'
 import { OutletReport } from './modules/outlets/OutletReport'
 import { VisitForm, beginVisit } from './modules/visits/VisitForm'
-import { EditReview } from './modules/visits/ReviewQuestions'
+import { SurveyPermission } from './modules/visits/SurveyPermission'
 import { Planner } from './modules/planning/Planner'
+import { MonthCalendar, mondayOf } from './modules/planning/MonthCalendar'
 import RouteArt from './modules/planning/RouteArt'
 import { ManagerInbox, active } from './modules/coordination/ManagerInbox'
 import { CoverSection, useCoverUpdates, type CoverTab } from './modules/coordination/CoverSection'
@@ -75,7 +74,6 @@ const OfflineMapView = lazy(() =>
 const tabs = [
   ['My beat', Route],
   ['Outlets', Store],
-  ['Follow-ups', ListChecks],
   ['Activity', History],
   ['Temporary cover', Users],
 ] as const
@@ -107,12 +105,23 @@ function Workspace({ field: f, pack: p }: { field: Field; pack: Pack }) {
   const [filter, setFilter] = useState('')
   const [visitFilter, setVisitFilter] = useState('all')
   const [outletGroup,setOutletGroup]=useState('regular')
+  const [activityView, setActivityView] = useState<'followups' | 'visits'>('followups')
+  const [historyQuery,setHistoryQuery]=useState('')
+  const [historyLimit,setHistoryLimit]=useState(30)
+  const [conversation,setConversation]=useState('')
+  function openConversation(key:string){
+    setPanel(null)
+    setActivityView('followups')
+    setTab(2)
+    setConversation(key)
+  }
   const [coverView,setCoverView]=useState<CoverTab>('requests')
   const [offerLocation,setOfferLocation]=useState(false)
   const [sharing,setSharing]=useState(false)
   const [locationStatus,setLocationStatus]=useState('')
   const locationShare=useRef<AbortController|null>(null)
   const [notice, setNotice] = useState('')
+  const lastManagerUpdate = useRef<string | undefined>(undefined)
   const [formError, setFormError] = useState('')
   const [mapRevision, setMapRevision] = useState(0)
   const [todayMapPack, setTodayMapPack] = useState<InstalledPack | null>(null)
@@ -129,9 +138,30 @@ function Workspace({ field: f, pack: p }: { field: Field; pack: Pack }) {
   const records = visits(p)
   const actions = tasks(p)
   const managerInbox = p.threads?.some(t=>!['Cover','Cover request'].includes(t.category))
-  const followCount = actions.length + (p.threads || []).filter(t=>active(t,p.rep.code)).length
-  const delegated = new Set(p.threads?.filter(t=>t.category==='Cover'&&t.due===day&&t.owner===p.rep.code&&
-    !['Cancelled','Confirmed','Resolved'].includes(t.state)).map(t=>t.code))
+  const activeThreads = (p.threads || []).filter(t=>active(t,p.rep.code))
+  const followCount = actions.length + activeThreads.length
+  const beatFollowUps = [
+    ...activeThreads.map(thread=>({key:thread.thread,code:thread.code,due:thread.due,
+      note:thread.messages.at(-1)?.note||thread.category,open:()=>openConversation(thread.thread)})),
+    ...actions.map(entry=>({key:entry.id,code:entry.data.code,due:entry.data.due,
+      note:entry.data.action,open:()=>{setEvent(entry.id);setPanel('task')}})),
+  ].sort((a,b)=>(a.due||'9999').localeCompare(b.due||'9999'))
+  const matchingHistory = activityView==='visits' ? records.filter(entry=>[
+    outletName(entry.data.code),localDay(entry.data.started),displayDate(entry.data.started),entry.data.outcome,entry.result.status,
+  ].some(value=>value.toLowerCase().includes(historyQuery.trim().toLowerCase()))) : []
+  const activityRows = activityView==='visits' ? matchingHistory.slice(0,historyLimit) : actions
+  useEffect(()=>{
+    if(p.managerIssue)return
+    const latest = (p.threads || []).flatMap(thread=>
+      ['Cover','Cover request'].includes(thread.category)?[]:thread.messages
+        .filter(message=>message.actor==='Manager'&&!['Acknowledge','Start'].includes(message.change)))
+      .reduce((at,message)=>message.at>at?message.at:at,'')
+    const previous = lastManagerUpdate.current
+    if(previous!==undefined&&latest>previous)setNotice('New manager update in Activity')
+    lastManagerUpdate.current = latest
+  },[p.threads,p.managerIssue])
+  const delegated = new Set(p.threads?.filter(t=>t.category==='Cover'&&t.due.slice(0,7)===day.slice(0,7)&&t.owner===p.rep.code&&
+    t.state!=='Cancelled').map(t=>t.code))
   const assigned = p.days[day].filter(c=>!delegated.has(c)).map((c) => shops.get(c)!).filter(Boolean)
   const planned = [...assigned, ...p.shops.filter(s=>s.cover&&coverDays(s).includes(day))]
   const finished = (s: Shop) =>
@@ -189,7 +219,7 @@ function Workspace({ field: f, pack: p }: { field: Field; pack: Pack }) {
       !!s.cover === (outletGroup==='temporary') &&
       (!filter || s.reason === filter) &&
       (visitFilter === 'all' || visited.has(s.code) === (visitFilter === 'visited')) &&
-      [s.name, s.territory, s.owner, s.type].join(' ').toLowerCase().includes(query.toLowerCase()),
+      [s.name, s.territory, s.owner, s.type].join(' ').toLowerCase().includes(query.trim().toLowerCase()),
   )
   const errors = f.error || formError
   const syncLabel = !f.online
@@ -241,11 +271,21 @@ function Workspace({ field: f, pack: p }: { field: Field; pack: Pack }) {
     if (!f.draft) void f.saveDraft(beginVisit(s, call ? 'Call' : 'Owner'))
     setPanel('visit')
   }
-  async function changeWeek(offset: number) {
-    const week = shift(p.week, offset)
-    await f.sync(week)
-    setDate(week <= p.today && p.today <= shift(week, 6) ? p.today : week)
+  async function selectDate(iso: string) {
+    if (p.days[iso]) {
+      setDate(iso)
+      return
+    }
+    if (!f.online) {
+      setNotice("Connect to load that week's beat.")
+      return
+    }
+    await f.sync(mondayOf(iso))
+    setDate(iso)
   }
+  const coverStopDays = new Set(
+    p.shops.filter((s) => s.cover).flatMap((s) => coverDays(s)),
+  )
   useEffect(() => {
     if (notice) {
       const timer = setTimeout(() => setNotice(''), 4000)
@@ -315,20 +355,21 @@ function Workspace({ field: f, pack: p }: { field: Field; pack: Pack }) {
   }
   return (
     <>
+      <a className="skip-link" href="#field-main">Skip to main content</a>
       <header className="top">
         <div className="wrap">
           <button className="brand" onClick={() => go(0)}>
             <img src="/mark.svg" alt="" />
             Intersect
           </button>
-          <nav>
+          <nav aria-label="BDM sections">
             {tabs.map(([name, Icon], i) => (
               <button key={name} aria-label={name} aria-current={tab===i?'page':undefined}
                 className={tab === i ? 'active' : ''} onClick={() => go(i)}>
                 <Icon />
-                {i===4?'Cover':name}
-                {i === 2 && followCount > 0 && <b>{followCount}</b>}
-                {i === 4 && cover.unread > 0 && <b aria-label={`${cover.unread} new cover updates`}>{cover.unread}</b>}
+                {i===3?'Cover':name}
+                {i === 2 && followCount > 0 && <b aria-label={`${followCount} open follow-ups`}>{followCount}</b>}
+                {i === 3 && cover.unread > 0 && <b aria-label={`${cover.unread} new cover updates`}>{cover.unread}</b>}
               </button>
             ))}
           </nav>
@@ -351,7 +392,7 @@ function Workspace({ field: f, pack: p }: { field: Field; pack: Pack }) {
           </div>
         </div>
       </header>
-      <main className="wrap">
+      <main className="wrap" id="field-main" tabIndex={-1}>
         <div className="heading">
           <div>
             <div className="eyeline">
@@ -366,19 +407,19 @@ function Workspace({ field: f, pack: p }: { field: Field; pack: Pack }) {
                 : tabs[tab][0]}
             </h1>
           </div>
-          {(tab===0||tab===4)&&<div className="heading-actions">
-            <button className={tab===4?'primary':undefined} onClick={()=>setPanel('cover')}><Users/>Request cover</button>
+          {(tab===0||tab===3)&&<div className="heading-actions">
+            <button className={tab===3?'primary':undefined} onClick={()=>setPanel('cover')}><Users/>Request cover</button>
             {tab===0&&<button className="primary" onClick={() => schedule()} disabled={day < p.today}><Plus/>Add stop</button>}
           </div>}
         </div>
         {p.managerIssue && <p className="alert">Manager inbox unavailable. Refresh before checking cover.</p>}
-        {tab!==4&&cover.latest&&<button className="alert" onClick={()=>{setCoverView(cover.latest!.tab);go(4)}}>
+        {tab!==3&&cover.latest&&<button className="alert" onClick={()=>{setCoverView(cover.latest!.tab);go(3)}}>
           <span>{cover.latest.message}
             {cover.unread>1&&` · ${cover.unread-1} more`}</span><ArrowRight/>
         </button>}
         {tab===0 && p.threads?.filter(t=>t.category==='Cover' && t.due===day && t.owner===p.rep.code &&
           !['Cancelled','Resolved','Confirmed'].includes(t.state)).map(t=>
-          <button className="alert" key={t.thread} onClick={()=>go(4)}>
+          <button className="alert" key={t.thread} onClick={()=>go(3)}>
             {t.rep===reps.code?'Cover visit':'Covered by '+(t.rep_name||'assigned BDM')} · {outletName(t.code)}
             <ChevronRight/>
           </button>)}
@@ -502,48 +543,18 @@ function Workspace({ field: f, pack: p }: { field: Field; pack: Pack }) {
             </div>
             <aside className="column">
               <section className="card calendar">
-                <div className="sectionTitle">
-                  <h3>
-                    <CalendarDays />
-                    {displayDate(day, { month: 'long', year: 'numeric' })}
-                  </h3>
-                  <div className="row">
-                    <button
-                      aria-label="Previous week"
-                      disabled={f.busy || p.week <= p.today}
-                      onClick={() => changeWeek(-7)}
-                    >
-                      <ChevronLeft />
-                    </button>
-                    <button aria-label="Next week" disabled={f.busy} onClick={() => changeWeek(7)}>
-                      <ChevronRight />
-                    </button>
-                  </div>
+                <MonthCalendar
+                  selectedDay={day}
+                  today={p.today}
+                  loadedDays={p.days}
+                  coverStopDays={coverStopDays}
+                  busy={f.busy}
+                  onSelectDate={selectDate}
+                />
+                <div className="calendar-footer">
+                  <small>{displayDate(day,{weekday:'long',day:'numeric',month:'short'})}{today?' · Today':''}</small>
+                  {!today&&<button className="link" disabled={f.busy} onClick={()=>void selectDate(p.today)}>Back to today</button>}
                 </div>
-                <div className="week">
-                  {Object.keys(p.days).map((d) => (
-                    <button
-                      key={d}
-                      className={day === d ? 'selected' : d === p.today ? 'today' : ''}
-                      onClick={() => setDate(d)}
-                    >
-                      {displayDate(d, { weekday: 'short' }).slice(0, 2)}
-                      <b>{Number(d.slice(-2))}</b>
-                    </button>
-                  ))}
-                </div>
-                <button
-                  className="link"
-                  onClick={() => {
-                    setDate(p.today)
-                    if (!p.days[p.today]) void f.sync('')
-                  }}
-                >
-                  {today
-                    ? 'Today · ' +
-                      displayDate(day, { weekday: 'long', day: 'numeric', month: 'short' })
-                    : 'Back to today'}
-                </button>
               </section>
               <section className="card progress">
                 <h3>{today ? 'Daily progress' : 'Beat overview'}</h3>
@@ -583,41 +594,43 @@ function Workspace({ field: f, pack: p }: { field: Field; pack: Pack }) {
                     </span>
                     <span>
                       <CalendarRange />
-                      Follow-ups <b>{actions.filter((e) => e.data.due === day).length}</b>
+                      Follow-ups due <b>{beatFollowUps.filter(item=>item.due===day).length}</b>
                     </span>
                   </div>
                 </div>
               </section>
               <section className="card calls">
                 <div className="sectionTitle">
-                  <h3>{actions.length ? 'Open follow-ups' : 'Recovery calls'}</h3>
+                  <h3>{beatFollowUps.length ? 'Open follow-ups' : 'Recovery calls'}</h3>
                   <button
                     className="link"
                     onClick={() => {
-                      go(actions.length ? 2 : 1)
-                      if (!actions.length) setFilter('Restart billing')
+                      if (beatFollowUps.length) {
+                        setActivityView('followups')
+                        go(2)
+                      } else {
+                        go(1)
+                        setFilter('Restart billing')
+                      }
                     }}
                   >
                     View all
                   </button>
                 </div>
-                {actions.length
-                  ? actions.slice(0, 3).map((e) => (
+                {beatFollowUps.length
+                  ? beatFollowUps.slice(0, 3).map(item => (
                       <button
                         className="call"
-                        key={e.id}
-                        onClick={() => {
-                          setEvent(e.id)
-                          setPanel('task')
-                        }}
+                        key={item.key}
+                        onClick={item.open}
                       >
                         <span className="tile">
                           <ListChecks />
                         </span>
                         <span className="grow">
-                          <strong>{shops.get(e.data.code)?.name}</strong>
+                          <strong>{outletName(item.code)}</strong>
                           <small>
-                            {e.data.action} · {e.data.due}
+                            {item.note}{item.due?' · Due '+displayDate(item.due):''}
                           </small>
                         </span>
                         <ChevronRight />
@@ -637,7 +650,7 @@ function Workspace({ field: f, pack: p }: { field: Field; pack: Pack }) {
                         <ChevronRight />
                       </button>
                     ))}
-                {!actions.length && !focus.length && (
+                {!beatFollowUps.length && !focus.length && (
                   <small>No additional recovery calls today.</small>
                 )}
               </section>
@@ -656,6 +669,7 @@ function Workspace({ field: f, pack: p }: { field: Field; pack: Pack }) {
               <label>
                 <Search />
                 <input
+                  type="search"
                   aria-label="Search outlets"
                   placeholder="Search by name, owner or territory"
                   value={query}
@@ -678,9 +692,14 @@ function Workspace({ field: f, pack: p }: { field: Field; pack: Pack }) {
                 <button key={value} type="button" aria-pressed={visitFilter===value} onClick={()=>setVisitFilter(value)}>{label}</button>
               ))}
             </div>
-            <small className="directory-count" aria-live="polite">
-              {filtered.length} {filtered.length===1?'outlet':'outlets'}{outletGroup==='regular'&&' · Priority order'}
-            </small>
+            <div className="directory-summary">
+              <small className="directory-count" aria-live="polite">
+                {filtered.length} {filtered.length===1?'outlet':'outlets'}{outletGroup==='regular'&&' · Priority order'}
+              </small>
+              {(query||filter||visitFilter!=='all')&&<button type="button" className="link" onClick={()=>{
+                setQuery('');setFilter('');setVisitFilter('all')
+              }}>Clear filters</button>}
+            </div>
             </div>
             {filtered.map((s) => (
               <ShopRow key={s.code} shop={s} open={() => open(s)} />
@@ -689,47 +708,89 @@ function Workspace({ field: f, pack: p }: { field: Field; pack: Pack }) {
               ?'No upcoming temporary assignments.':'No outlets match these filters.'}</p>}
           </section>
         )}
-        {tab === 2 && <ManagerInbox pack={p} field={f} open={open} />}
-        {tab === 4 && <CoverSection pack={p} updates={cover} open={open} view={coverView} setView={setCoverView}/>}
-        {(tab === 3 || tab === 2 && (actions.length > 0 || !managerInbox)) && (
-          <section className="card directory">
-            {tab===2&&actions.length>0&&<h3 className="directory-title">Outlet follow-ups</h3>}
-            {(tab === 2 ? actions : records).map((e) => (
-              <button
-                key={e.id}
-                className="call"
-                onClick={() => {
-                  setEvent(e.id)
-                  setPanel(tab === 2 ? 'task' : 'activity')
-                }}
-              >
-                <span className="tile">{tab === 2 ? <ListChecks /> : <History />}</span>
-                <span className="grow">
-                  <strong>{outletName(e.data.code)}</strong>
-                  <small>
-                    {tab === 2
-                      ? e.data.action + ' · ' + e.data.assignee
-                      : displayDate(e.data.started) + ' · ' + e.data.outcome}
-                  </small>
-                </span>
-                <span className={'badge ' + (e.result.cancelled || e.result.status === 'Auto-cancelled' ? 'rose' : 'lilac')}>{tab === 2 && e.data.due ? displayDate(e.data.due) : e.result.status}</span>
-                <ChevronRight />
-              </button>
-            ))}
-            {!(tab === 2 ? actions : records).length && (
-              <div className="empty">
-                <ListChecks />
-                <h3>{tab === 2 ? 'No open follow-ups' : 'No new visits yet'}</h3>
-                <p>
-                  {tab === 2
-                    ? 'Agreed next steps will appear here.'
-                    : 'Finish your first visit to see its receipt here.'}
-                </p>
-                <button onClick={() => go(0)}>My beat</button>
+        {tab === 2 && (
+          <div className="activity-stack">
+            <div className="card activity-switcher">
+              <div className="cover-switch" role="tablist" aria-label="Activity view">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activityView === 'followups'}
+                  aria-pressed={activityView === 'followups'}
+                  onClick={() => setActivityView('followups')}
+                >
+                  Follow-ups {followCount > 0 && <span>{followCount}</span>}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activityView === 'visits'}
+                  aria-pressed={activityView === 'visits'}
+                  onClick={() => setActivityView('visits')}
+                >
+                  Visit history {records.length > 0 && <span>{records.length}</span>}
+                </button>
               </div>
+            </div>
+            {activityView === 'followups' && <ManagerInbox pack={p} field={f} open={open}
+              selection={conversation} select={setConversation}/>}
+            {(activityView === 'visits' || (activityView === 'followups' && (actions.length > 0 || !managerInbox))) && (
+              <section className="card directory">
+                {activityView === 'followups' && actions.length > 0 && (
+                  <h3 className="directory-title">Outlet follow-ups</h3>
+                )}
+                {activityView==='visits'&&records.length>0&&<div className="history-search">
+                  <label className="toolbar-search"><Search/><input type="search" aria-label="Search visit history"
+                    placeholder="Find a visit by outlet, date or outcome" value={historyQuery}
+                    onChange={event=>{setHistoryQuery(event.target.value);setHistoryLimit(30)}}/></label>
+                  <small role="status">{matchingHistory.length} {matchingHistory.length===1?'visit':'visits'}</small>
+                </div>}
+                {activityRows.map((e) => (
+                  <button
+                    key={e.id}
+                    className="call"
+                    onClick={() => {
+                      setEvent(e.id)
+                      setPanel(activityView === 'followups' ? 'task' : 'activity')
+                    }}
+                  >
+                    <span className="tile">{activityView === 'followups' ? <ListChecks /> : <History />}</span>
+                    <span className="grow">
+                      <strong>{outletName(e.data.code)}</strong>
+                      <small>
+                        {activityView === 'followups'
+                          ? e.data.action + ' · ' + e.data.assignee
+                          : displayDate(e.data.started) + ' · ' + e.data.outcome}
+                      </small>
+                    </span>
+                    <span className={'badge ' + (e.result.cancelled || e.result.status === 'Auto-cancelled' ? 'rose' : 'lilac')}>
+                      {activityView === 'followups' && e.data.due ? displayDate(e.data.due) :
+                        e.survey_archived?'Survey archived':e.result.status}
+                    </span>
+                    <ChevronRight />
+                  </button>
+                ))}
+                {!activityRows.length && (
+                  <div className="empty">
+                    {activityView === 'followups' ? <ListChecks /> : <History />}
+                    <h3>{activityView === 'followups' ? 'No open follow-ups' : historyQuery.trim()?'No matching visits':'No new visits yet'}</h3>
+                    <p>
+                      {activityView === 'followups'
+                        ? 'Agreed next steps will appear here.'
+                        : historyQuery.trim()?'Try a different outlet, date or outcome.':'Finish your first visit to see its receipt here.'}
+                    </p>
+                    {activityView==='visits'&&historyQuery.trim()?<button onClick={()=>setHistoryQuery('')}>Clear search</button>:
+                      <button onClick={() => go(0)}>My beat</button>}
+                  </div>
+                )}
+                {activityView==='visits'&&matchingHistory.length>historyLimit&&<div className="list-footer">
+                  <button type="button" onClick={()=>setHistoryLimit(limit=>limit+30)}>Show more visits</button>
+                </div>}
+              </section>
             )}
-          </section>
+          </div>
         )}
+        {tab === 3 && <CoverSection pack={p} updates={cover} open={open} view={coverView} setView={setCoverView}/>}
       </main>
       {notice && (
         <div className="toast" role="status">
@@ -761,7 +822,7 @@ function Workspace({ field: f, pack: p }: { field: Field; pack: Pack }) {
             panel==='report' ? `Six-month visit report · ${current?.territory || reps.territory}` : current?.territory || reps.territory
           }
         >
-          {panel==='cover'&&<CoverForm pack={p} done={()=>{close();setCoverView('requests');go(4);
+          {panel==='cover'&&<CoverForm pack={p} done={()=>{close();setCoverView('requests');go(3);
             setNotice('Cover request sent to the manager.');void f.sync()}}/>}
           {panel === 'nav-offline' && offlineNavShop && (
             <div className="fields">
@@ -881,6 +942,14 @@ function Workspace({ field: f, pack: p }: { field: Field; pack: Pack }) {
                   <button onClick={()=>{locationShare.current?.abort();setOfferLocation(false)}}>Skip</button></div>
               </section>}
               {locationStatus&&<p role="status">{locationStatus}</p>}
+              {f.rejected?.data.kind==='visit_note'&&<div className="box fields">
+                <strong>Survey notes from an earlier draft</strong>
+                <textarea readOnly aria-label="Unsent survey notes" rows={5} value={[
+                  f.rejected.data.review,f.rejected.data.blocker,
+                  ...f.rejected.data.questions.map(q=>q.question+'\n'+q.answer)
+                ].join('\n\n')}/>
+                <small>Copy these notes before clearing this change. Request an edit from the visit report to submit them.</small>
+              </div>}
               {f.rejected && (
                 <button onClick={() => f.recover().catch((err) => setFormError(String(err)))}>
                   {f.rejected.data.kind === 'visit'
@@ -904,9 +973,11 @@ function Workspace({ field: f, pack: p }: { field: Field; pack: Pack }) {
                 !p.threads?.some(t=>t.category==='Cover'&&t.code===current.code&&t.due===p.today&&t.owner===p.rep.code&&
                   !['Cancelled','Confirmed','Resolved'].includes(t.state))||f.draft?.code===current.code}
               report={() => {setReportFromVisit(false);setPanel('report')}}
+              openConversation={openConversation}
             />
           )}
           {panel==='report'&&current&&<OutletReport shop={current} pack={p} fromVisit={reportFromVisit}
+            field={f} openConversation={openConversation}
             back={()=>setPanel(reportFromVisit?'visit':'details')}/>}
           {panel === 'edit' && (
             <Planner
@@ -956,13 +1027,15 @@ function Workspace({ field: f, pack: p }: { field: Field; pack: Pack }) {
                       <small>{t.messages.at(-1)?.note}</small>
                     </div>
                   ))}
-                  <p>
+                  {!entry.survey_archived&&<p>
                     {entry.data.blocker} {entry.data.review}
-                  </p>
+                  </p>}
                   {entry.data.outcome==='Cover request'&&!p.threads?.some(t=>t.visit===entry.id)&&
                     <p>{entry.result.status==='Saved on device'?'Request saved on this device':'Awaiting manager review'}</p>}
-                  {entry.data.questions?.map((item,i)=><p key={i}><strong>{item.question}</strong> · {item.answer}</p>)}
-                  {['Owner','Staff'].includes(entry.data.outcome)&&<EditReview key={entry.id} entry={entry} save={f.submit}/>}
+                  {!entry.survey_archived&&entry.data.questions?.map((item,i)=><p key={i}><strong>{item.question}</strong> · {item.answer}</p>)}
+                  {['Owner','Staff'].includes(entry.data.outcome)&&!entry.result.cancelled&&
+                    !['Saved on device','Auto-cancelled'].includes(entry.result.status)&&
+                    <SurveyPermission key={entry.id} id={entry.id} pack={p} field={f} open={openConversation}/>}
                   <p>
                     {entry.data.quantity
                       ? entry.data.quantity + ' × ' + entry.data.order

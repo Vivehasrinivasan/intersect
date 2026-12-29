@@ -22,7 +22,7 @@ if __name__ == "__main__":
         worker = threading.Thread(target=server.run, daemon=True)
         worker.start()
         try:
-            result = subprocess.run(["node", Path(__file__).with_name("browser.cjs").resolve()], cwd=folder, timeout=100)
+            result = subprocess.run(["node", Path(__file__).with_name("browser.cjs").resolve()], cwd=folder, timeout=140)
         finally:
             server.should_exit = True
             worker.join(5)

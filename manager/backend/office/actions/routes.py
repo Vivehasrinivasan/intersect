@@ -6,17 +6,17 @@ from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from ..database import office_db
-from ..overview.service import source_thread
 from src.shared.config import IST, settings
 from src.shared.database import database, Outlet, Event, Rep, Plan
-from src.modules.coordination.store import append, command_data, replay, Update, history, covered
+from src.modules.coordination.store import append, command_data, replay, Update, history, covered, source_thread, conversation_version, is_survey
 from src.modules.coordination.cover import cover_lock
 from src.modules.planning.service import eligible
 from .schema import Action
 
 router = APIRouter()
 SPECIAL = {"Accept exception": "Review", "Request pin correction": "Review", "Accept order": "Order", "Reconcile": "Collection",
-           "Approve cover": "Cover request", "Decline cover": "Cover request"}
+           "Approve cover": "Cover request", "Decline cover": "Cover request", "Approve survey": "Survey",
+           "Decline edit": "Survey", "Archive survey": "Survey", "Restore survey": "Survey"}
 
 
 def assignment(body, shop, field, office):
@@ -51,10 +51,14 @@ def decide(body: Action, field: Session = Depends(database), office: Session = D
     shop, rep = field.get(Outlet, body.code), field.get(Rep, body.rep)
     if not shop or not shop.rep or not rep or not rep.territory:
         raise HTTPException(404, "Check the current outlet and BDM")
+    if body.due and body.change in ("Reply", "Acknowledge", "Confirm"):
+        raise HTTPException(422, "Change the deadline with a work decision")
     if body.due and body.due < datetime.now(IST).date():
         raise HTTPException(422, "Choose today or a later date")
     if SPECIAL.get(body.change, body.category) != body.category:
         raise HTTPException(422, "Decision does not match this action")
+    if body.change == "Return report" and body.category not in ("Review", "Survey"):
+        raise HTTPException(422, "Choose a survey or visit review")
     if body.change == "Resolve" and body.category in SPECIAL.values():
         raise HTTPException(422, "Use the specific review or commercial decision")
     initial = None
@@ -72,7 +76,7 @@ def decide(body: Action, field: Session = Depends(database), office: Session = D
         if not event or event.kind != "visit" or event.payload["code"] != body.code or body.change == "Assign":
             raise HTTPException(422, "Check the original visit")
         v = event.payload
-        valid = {"Promise": v["action"], "Cover request": v["outcome"] == "Cover request",
+        valid = {"Promise": v["action"], "Cover request": v["outcome"] == "Cover request", "Survey": is_survey(event),
                  "Review": v["outcome"] not in ("Call", "Cover request", "Skipped"),
                  "Order": v["quantity"], "Collection": v["payment"] != "None"}
         initial = source_thread(event, body.category, shop.rep)
@@ -82,6 +86,10 @@ def decide(body: Action, field: Session = Depends(database), office: Session = D
             initial["state"] = "Resolved"
         if not valid[body.category] or initial["thread"] != body.thread:
             raise HTTPException(422, "Check the evidence and action type")
+        if body.change == "Return report" and v["outcome"] not in ("Owner", "Staff"):
+            raise HTTPException(422, "This visit has no survey to revise. Request clarification instead.")
+        if event.result.get("cancelled") and body.change not in ("Reply", "Cancel", "Unresolved", "Reopen"):
+            raise HTTPException(422, "A card mismatch requires a new visit")
         if body.change == "Reconcile" and v["payment"] == "Promised":
             raise HTTPException(422, "A promise cannot be reconciled as a payment")
     if body.change == "Approve cover":
@@ -95,3 +103,8 @@ def decide(body: Action, field: Session = Depends(database), office: Session = D
         append(office, task, "Manager", key, initial=cover, commit=False)
     with office.no_autoflush:
         return append(office, body, "Manager", body.id, initial=initial)
+
+
+@router.get("/conversation-version")
+def conversation_updates(office: Session = Depends(office_db)):
+    return {"version": conversation_version(office)}

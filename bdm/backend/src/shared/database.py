@@ -8,7 +8,7 @@ from sqlalchemy.pool import NullPool
 from .config import settings
 
 
-def postgres_engine(uri=None, expected=None):
+def postgres_engine(uri=None, expected=None, *, pooled=False):
     try:
         url = make_url(settings.database_url.get_secret_value() if uri is None else uri)
     except (ArgumentError, ValueError, TypeError):
@@ -21,8 +21,9 @@ def postgres_engine(uri=None, expected=None):
     query.setdefault("connect_timeout", "10")
     query["sslmode"] = "verify-full"
     query.setdefault("sslrootcert", where())
+    pool_options = dict(pool_size=2, max_overflow=2, pool_pre_ping=True, pool_recycle=300) if pooled else dict(poolclass=NullPool)
     return create_engine(url.set(drivername="postgresql+psycopg", query=query),
-                         poolclass=NullPool, hide_parameters=True)
+                         hide_parameters=True, **pool_options)
 
 
 engine = postgres_engine()

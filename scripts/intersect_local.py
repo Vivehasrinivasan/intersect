@@ -3,6 +3,7 @@
 import msvcrt
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -19,8 +20,13 @@ APPS = (
 )
 LOCAL_KEYS = {
     "DATABASE_URL", "BDM_DATABASE_URL", "MANAGER_DATABASE_URL", "BEATLINE_OFFICE",
-    "SESSION_SECRET", "PASSWORD_HASHES", "MANAGER_SESSION_SECRET", "MANAGER_PASSWORD_HASH", "MANAGER_NAME",
+    "SESSION_SECRET", "PASSWORD_HASHES", "ALLOW_DROPDOWN_LOGIN", "ALLOW_PASSWORDLESS_LOGIN",
+    "MANAGER_SESSION_SECRET", "MANAGER_PASSWORD_HASH", "MANAGER_NAME",
     "SHOP_CARDS", "CSV_DIRECTORY", "CLOSED_MONTH", "STOPS_PER_DAY", "RECOVERY_SHARE",
+}
+DEFAULT_ENV_TEMPLATES = {
+    "bdm": "DATABASE_URL=\nMANAGER_DATABASE_URL=\nSESSION_SECRET=\nCSV_DIRECTORY=../..\n",
+    "manager": "DATABASE_URL=\nBDM_DATABASE_URL=\nMANAGER_NAME=Regional Manager\nMANAGER_SESSION_SECRET=\n",
 }
 REQUIRED_MODULES = (
     "fastapi", "uvicorn", "sqlalchemy", "psycopg", "pydantic_settings",
@@ -41,9 +47,13 @@ def run(command, folder, env=None):
 def configure_files():
     for role, _, _, secret_key in APPS:
         backend = ROOT / role / "backend"
-        template = (backend / ".env.example").read_text(encoding="utf-8")
+        env_path = backend / ".env"
+        if env_path.is_file():
+            continue
+        example_path = backend / ".env.example"
+        template = example_path.read_text(encoding="utf-8") if example_path.is_file() else DEFAULT_ENV_TEMPLATES[role]
         try:
-            with (backend / ".env").open("x", encoding="utf-8") as output:
+            with env_path.open("x", encoding="utf-8") as output:
                 output.write(template.replace(f"\n{secret_key}=\n", f"\n{secret_key}={token_urlsafe(48)}\n"))
             print(f"Created {role}/backend/.env", flush=True)
         except FileExistsError:
@@ -167,37 +177,63 @@ def ready(port, title):
         connection.close()
 
 
+def stop_sites(children):
+    # The launcher owns Ctrl+C. Ask each of its server groups to shut down once.
+    running = [process for process in children.values() if process.poll() is None]
+    for process in running:
+        try:
+            process.send_signal(signal.CTRL_BREAK_EVENT)
+        except OSError:
+            process.terminate()
+    deadline = time.monotonic() + 5
+    for process in running:
+        try:
+            process.wait(timeout=max(0, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            process.terminate()
+            process.wait()
+
+
 def start(existing, env):
     children = {}
+    stopping = False
+
+    def request_stop(signum, frame):
+        nonlocal stopping
+        stopping = True
+
+    prior_handler = signal.signal(signal.SIGINT, request_stop)
     try:
         for role, port, title, _ in APPS:
+            if stopping:
+                return
             if port in existing:
                 webbrowser.open(f"http://127.0.0.1:{port}")
                 continue
             print(f"Starting {role} on http://127.0.0.1:{port}", flush=True)
-            process = subprocess.Popen([python_for(role), "launch.py"], cwd=ROOT / role / "backend", env=env)
+            process = subprocess.Popen(
+                [python_for(role), "launch.py"], cwd=ROOT / role / "backend", env=env,
+                creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
+            )
             children[role] = process
             deadline = time.monotonic() + 60
-            while not ready(port, title):
+            while not stopping and not ready(port, title):
                 if process.poll() is not None or time.monotonic() >= deadline:
                     raise SystemExit(f"The {role} site did not start. Check the messages above.")
                 time.sleep(0.25)
-        if children:
+        if children and not stopping:
             print("Both sites are ready. Keep this window open. Press Ctrl+C to stop the sites started here.", flush=True)
-            while all(process.poll() is None for process in children.values()):
+            while not stopping and all(process.poll() is None for process in children.values()):
                 time.sleep(0.5)
-            raise SystemExit("A site stopped. Check the messages above and run start_intersect.cmd again.")
-    except KeyboardInterrupt:
-        print("Stopping Intersect...")
+            if not stopping:
+                raise SystemExit("A site stopped. Check the messages above and run start_intersect.cmd again.")
     finally:
-        for process in children.values():
-            if process.poll() is not None:
-                continue
-            try:
-                process.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                process.terminate()
-                process.wait()
+        try:
+            if stopping:
+                print("Stopping Intersect...", flush=True)
+            stop_sites(children)
+        finally:
+            signal.signal(signal.SIGINT, prior_handler)
 
 
 def main(setup):

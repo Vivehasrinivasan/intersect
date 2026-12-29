@@ -1,5 +1,6 @@
 from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -9,7 +10,7 @@ from ..auth.routes import current_rep
 from ..planning.routes import validate_plan
 from .schema import Operation, Beat, Visit, Reply, VisitNote
 from .location import public_result
-from ..coordination.store import office_engine, history, covered, append
+from ..coordination.store import office_engine, history, covered, append, field_categories, is_survey, source_thread
 from ..coordination.cover import cover_lock
 from .service import assess
 
@@ -33,7 +34,19 @@ def sync(op: Operation, rep: Rep = Depends(current_rep), db: Session = Depends(d
         if not office_engine():
             raise HTTPException(503, "Manager inbox unavailable")
         with Session(office_engine()) as office:
-            result = append(office, body, rep.code, op.id, field=db)
+            initial = None
+            parts = body.thread.split(":")
+            if body.revision == 0 and len(parts) == 3 and parts[0] == rep.code:
+                source = db.get(Event, (rep.code, parts[1]))
+                if source and source.kind == "visit" and (
+                        parts[2] in field_categories(source) or (parts[2] == "Survey" and is_survey(source))):
+                    shop = db.get(Outlet, source.payload["code"])
+                    if shop:
+                        initial = source_thread(source, parts[2], shop.rep)
+                        if parts[2] == "Promise" and db.scalar(select(Event.id).where(Event.rep == rep.code, Event.kind == "resolve",
+                                     Event.payload["visit"].as_string() == source.id).limit(1)):
+                            initial["state"] = "Resolved"
+            result = append(office, body, rep.code, op.id, field=db, initial=initial)
         return {"id": key[1], "result": result}
     existing = db.get(Event, key)
     if existing:
@@ -74,10 +87,7 @@ def sync(op: Operation, rep: Rep = Depends(current_rep), db: Session = Depends(d
                 return record_event(db, key, body, data, result)
         result = assess(body, shop.data, db)
     elif isinstance(body, VisitNote):
-        source = db.get(Event, (rep.code, str(body.visit)))
-        if not source or source.kind != "visit" or source.payload["outcome"] not in ("Owner", "Staff"):
-            raise HTTPException(403, "Only the BDM who recorded a conversation can edit its notes")
-        result = {"status": "Notes updated"}
+        raise HTTPException(403, "Request manager approval in the survey before editing its notes")
     else:
         source = db.get(Event, (rep.code, str(body.visit)))
         if not source or source.kind != "visit" or not source.payload.get("action") or source.payload["assignee"] != "BDM":

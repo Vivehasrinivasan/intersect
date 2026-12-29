@@ -10,6 +10,7 @@ import {Worklist} from './modules/Worklist'
 import {Details} from './modules/Details'
 import {MonthlySummary} from './modules/MonthlySummary'
 import {CoverDesk} from './modules/CoverDesk'
+import {SurveyDesk} from './modules/SurveyDesk'
 
 const tabs=[['Needs action',LayoutGrid,'queue'],['Daily beats',Route,'beats'],
   ['Coverage',MapPinned,'coverage'],['Visits',ClipboardCheck,'visits'],['Commercial',Wallet,'trade'],
@@ -61,6 +62,8 @@ function Dashboard({account}:{account:Account}){
   const chipsRef=useRef<HTMLDivElement>(null)
   const [chipScroll,setChipScroll]=useState({left:false,right:false})
   const seq=useRef(0)
+  const pendingOverview=useRef<{day:string;id:number;request:Promise<boolean>}|null>(null)
+  const hasOverview=useRef(false)
   const syncChips=useCallback(()=>{
     const el=chipsRef.current
     if(!el){setChipScroll({left:false,right:false});return}
@@ -75,29 +78,62 @@ function Dashboard({account}:{account:Account}){
     if(menuOpen&&!el.open)el.showModal()
     else if(!menuOpen&&el.open)el.close()
   },[menuOpen])
-  const load=useCallback(async()=>{
+  const load=useCallback((silent=false, afterChange=false)=>{
+    if(!afterChange&&pendingOverview.current?.day===day)return pendingOverview.current.request
     const id=++seq.current
-    wait(true)
-    try{
-      const next=await api<Overview>('overview'+(day?'?day='+day:''))
-      if(seq.current===id){set(next);fail('')}
-    }catch(err){if(seq.current===id)fail((err as Error).message)}
-    finally{if(seq.current===id)wait(false)}
+    const showFailure=!silent||!hasOverview.current
+    if(showFailure)wait(true)
+    const request=(async()=>{
+      try{
+        const next=await api<Overview>('overview'+(day?'?day='+day:''))
+        if(seq.current===id){hasOverview.current=true;set(next);fail('');return true}
+      }catch(err){
+        if(seq.current===id&&showFailure)fail(err instanceof DOMException&&err.name==='TimeoutError'
+          ?'The workspace took too long to load. Select Refresh dashboard to try again.'
+          :(err as Error).message)
+      }finally{
+        if(pendingOverview.current?.id===id)pendingOverview.current=null
+        if(seq.current===id)wait(false)
+      }
+      return false
+    })()
+    pendingOverview.current={day,id,request}
+    return request
   },[day])
   useEffect(()=>{
-    if(row)return
     void load()
-    const refresh=()=>{if(!document.hidden)void load()}
-    window.addEventListener('focus',refresh)
-    window.addEventListener('online',refresh)
-    const timer=setInterval(refresh,index===0?15000:60000)
     return ()=>{
       seq.current++
+      pendingOverview.current=null
+    }
+  },[load])
+  useEffect(()=>{
+    const refresh=()=>{if(!document.hidden&&navigator.onLine&&!pendingOverview.current)void load(true)}
+    window.addEventListener('focus',refresh)
+    window.addEventListener('online',refresh)
+    document.addEventListener('visibilitychange',refresh)
+    const timer=setInterval(refresh,index===0?15000:60000)
+    let closed=false
+    let checking=false
+    let previous:number|undefined
+    const chatTimer=setInterval(async()=>{
+      if(checking||document.hidden||!navigator.onLine||!hasOverview.current||pendingOverview.current)return
+      checking=true
+      try {
+        const {version}=await api<{version:number}>('conversation-version')
+        if(!closed&&version!==previous&&await load(true))previous=version
+      }catch{ /* The next check or dashboard refresh retries. */ }
+      finally{checking=false}
+    },4000)
+    return ()=>{
+      closed=true
       clearInterval(timer)
+      clearInterval(chatTimer)
       window.removeEventListener('focus',refresh)
       window.removeEventListener('online',refresh)
+      document.removeEventListener('visibilitychange',refresh)
     }
-  },[load,row,index])
+  },[load,index])
   useEffect(()=>{
     if(notice){const timer=setTimeout(()=>notify(''),3500);return ()=>clearTimeout(timer)}
   },[notice])
@@ -116,6 +152,8 @@ function Dashboard({account}:{account:Account}){
   const [title,,group]=tabs[index]
   const data=group==='monthly'?{}:m?.[group]||{}
   const showCover=index===0&&chosen==='Temporary cover'
+  const showSurveys=index===0&&chosen==='Survey duplicates'
+  const duplicateOutlets=new Set(m?.repeatSurveys.map(r=>r.shop.code)).size
   const pending=(d?.pendingCover||0)+(d?.threads.filter(t=>t.category==='Cover request'&&t.state==='Requested').length||0)
   const key=chosen in data?chosen:index===0 && !day && !data['Open work']?.length?'Suggestions':Object.keys(data)[0]
   const focus=(key:string)=>{
@@ -129,16 +167,19 @@ function Dashboard({account}:{account:Account}){
   function scrollChips(dir:-1|1){
     const el=chipsRef.current
     if(!el)return
-    el.scrollBy({left:dir*Math.max(150,Math.round(el.clientWidth*0.65)),behavior:'smooth'})
+    el.scrollBy({left:dir*Math.max(150,Math.round(el.clientWidth*0.65)),
+      behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'})
   }
   return <>
+    <a className="skip-link" href="#manager-main">Skip to main content</a>
     <header><div className="wrap">
       <button type="button" className="brand brand-trigger" aria-haspopup="dialog" aria-expanded={menuOpen}
         aria-label="Open sections menu" onClick={()=>setMenuOpen(true)}>
         <Menu size={20} className="brand-menu-icon" aria-hidden="true"/>
         <img src="/mark.svg" width="34" alt=""/>Intersect <span>Manager</span>
       </button>
-      <nav>{tabs.map(([name,Icon],i)=><button className={index===i?'active':''} key={name} onClick={()=>go(i)}>
+      <nav aria-label="Manager sections">{tabs.map(([name,Icon],i)=><button
+        aria-current={index===i?'page':undefined} className={index===i?'active':''} key={name} onClick={()=>go(i)}>
         <Icon size={17}/>{name}</button>)}</nav>
       <button className="logout" title={account.name+' · Sign out'} aria-label="Sign out" onClick={logout}>
         <span>{account.name.split(' ').slice(0,2).map(n=>n[0]).join('')}</span><LogOut size={17}/>
@@ -178,12 +219,13 @@ function Dashboard({account}:{account:Account}){
         </div>
       </div>
     </dialog>
-    <main className="wrap">
+    <main className="wrap" id="manager-main" tabIndex={-1}>
       <div className="heading spread"><h1>{title}</h1>
-        <button className="refresh" disabled={busy} onClick={load}><RefreshCw size={15}/>
+        <button className="refresh" aria-label="Refresh dashboard" disabled={busy} onClick={()=>void load()}><RefreshCw size={15}/>
           {busy?'Refreshing…':d?'Updated '+stamp(d.synced)+' IST':'Retry'}</button></div>
-      {error&&<p role="alert">{error} {d&&'Showing the last refresh.'}</p>}
-      {notice&&<p role="status">{notice}</p>}
+      {error&&<p className="dashboard-feedback dashboard-error" role="alert">{error} {d&&'Showing the last refresh.'}</p>}
+      {!d&&busy&&!error&&<p className="dashboard-feedback" role="status">Loading outlets, visits and follow-ups…</p>}
+      {notice&&<p className="dashboard-feedback" role="status">{notice}</p>}
       {d&&m&&<>
         <div className="filters">
           {group!=='monthly'&&<label className="date">{index===0?'Inbox date':'Activity'}
@@ -205,6 +247,7 @@ function Dashboard({account}:{account:Account}){
           <button className="sync" onClick={()=>go(1)}><i/>{m.team.filter(r=>stale(r,d)).length} of {m.team.length} stale or unseen</button>
         </div>
         {group==='monthly'?<MonthlySummary overview={d} area={area} rep={rep} type={type} open={open}
+          openDuplicates={()=>{go(0);pick('Survey duplicates')}}
           period={period||d.today.slice(0,7)} setPeriod={setPeriod}/>:<>
         {index===0?<Board m={m} pick={focus} territory={code=>{person(code);focus('Missed billers')}}/>:<>
           {index===2&&<p className="view-context">Coverage on {d.day} · {m.coverage.Covered.length} of {m.coverage.Eligible.length} eligible outlets with supported or accepted conversations.
@@ -220,23 +263,27 @@ function Dashboard({account}:{account:Account}){
               <ChevronLeft size={17}/>
             </button>}
             <div className="chips" ref={chipsRef} onScroll={syncChips}>{Object.keys(data).flatMap(k=>{
-              const button=<button key={k} aria-pressed={!showCover&&key===k} className={!showCover&&key===k?'chosen':''}
+              const button=<button key={k} aria-pressed={!showCover&&!showSurveys&&key===k} className={!showCover&&!showSurveys&&key===k?'chosen':''}
                 onClick={()=>pick(k)}>{k}</button>
               return k==='Open work'?[button,<button key="Temporary cover" aria-pressed={showCover}
                 className={showCover?'chosen cover-work-chip':'cover-work-chip'} onClick={()=>pick('Temporary cover')}>
                 Temporary cover
                 {pending>0&&<span className="cover-work-count" aria-label={pending+' pending requests'}>{pending}</span>}
+              </button>,<button key="Survey duplicates" aria-pressed={showSurveys}
+                className={showSurveys?'chosen cover-work-chip':'cover-work-chip'} onClick={()=>pick('Survey duplicates')}>
+                Survey duplicates {duplicateOutlets>0&&<span className="cover-work-count">{duplicateOutlets}</span>}
               </button>]:[button]
             })}</div>
             {chipScroll.right&&<button type="button" className="chips-scroll" aria-label="Scroll tabs right" onClick={()=>scrollChips(1)}>
               <ChevronRight size={17}/>
             </button>}
           </div>}
-          {showCover?<CoverDesk overview={d} refresh={()=>void load()} open={open}/>:
+          {showCover?<CoverDesk overview={d} refresh={()=>void load(true,true)} open={open}/>:showSurveys?
+            <SurveyDesk rows={m.repeatSurveys} archived={m.archivedSurveys} overview={d} query={query} search={search} open={open}/>:
             <Worklist key={title+key} rows={data[key]||[]} title={key} d={d} open={open} query={query} setQuery={search}/>}
         </div></>}
-        {row&&<Details row={row} d={d} close={()=>open(undefined)}
-          refresh={()=>{open(undefined);notify('Saved · Available to the BDM on sync')}}/>}
+        {row&&<Details row={row} d={d} close={()=>open(undefined)} reload={()=>load(true)}
+          refresh={()=>{notify('Saved · Available to the BDM');return load(true,true)}}/>}
       </>}
     </main>
   </>

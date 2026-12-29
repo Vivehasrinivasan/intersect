@@ -97,23 +97,28 @@ export function VisitForm({
 }) {
   const v = field.draft!
   const [message, setMessage] = useState('')
+  const [evidenceMessage,setEvidenceMessage]=useState('')
   const [busy, setBusy] = useState(false)
   const [confirm, setConfirm] = useState(false)
   const [locating, setLocating] = useState(false)
   const latest = useRef(v)
   const active = useRef(true)
+  const recapHeading=useRef<HTMLHeadingElement>(null)
   useEffect(() => {
     if (!v.fix && v.outcome === 'Owner' && Date.now() - Date.parse(v.started) < 3000) locate()
     return () => {
       active.current = false
     }
   }, [])
+  useEffect(()=>{
+    if(confirm)recapHeading.current?.focus()
+  },[confirm])
   function edit(changes: Partial<Visit>) {
     latest.current = { ...latest.current, ...changes }
     void field.saveDraft(latest.current)
   }
   function locate() {
-    if (!navigator.geolocation) return setMessage('Location unavailable. Add an exception below.')
+    if (!navigator.geolocation) return setEvidenceMessage('Location unavailable. Choose an exception below.')
     setLocating(true)
     navigator.geolocation.getCurrentPosition(
       (position) => {
@@ -121,11 +126,12 @@ export function VisitForm({
         setLocating(false)
         const { latitude: lat, longitude: lng, accuracy } = position.coords
         edit({ fix: { lat, lng, accuracy, captured: new Date(position.timestamp).toISOString() } })
-        setMessage('')
+        setEvidenceMessage('')
       },
       () => {
+        if (!active.current) return
         setLocating(false)
-        setMessage('Location unavailable. Choose an exception below.')
+        setEvidenceMessage('Location unavailable. Choose an exception below.')
       },
       { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 },
     )
@@ -143,14 +149,13 @@ export function VisitForm({
   const visitDay = localDay(v.started)
   const tasks = (
     <div className="fields">
-      <input
-        aria-label="Next action"
+      <label>Next action{!needsTask&&' (optional)'}<input
         required={needsTask}
         maxLength={500}
         placeholder={v.outcome==='Cover request'?'Why do you need cover?':needsTask ? 'What happens next?' : 'Next step, if agreed'}
         value={v.action}
         onChange={(e) => edit({ action: e.target.value })}
-      />
+      /></label>
       <div className="split">
         <label>
           Assigned to
@@ -204,7 +209,7 @@ export function VisitForm({
   if (confirm)
     return (
       <section className="fields visit-recap">
-        <h2>Visit recap</h2>
+        <h2 tabIndex={-1} ref={recapHeading}>Visit recap</h2>
         <p>
           {shop.name} · {v.outcome}
         </p>
@@ -242,11 +247,13 @@ export function VisitForm({
           </label>
         )}
         {message && <p role="alert">{message}</p>}
-        <button className="primary" disabled={busy} onClick={finish}>
-          <Check />
-          {scheduleChange ? 'Save change' : call ? 'Finish call' : 'Finish visit'}
-        </button>
-        <button onClick={() => setConfirm(false)}>Edit answers</button>
+        <div className="visit-footer">
+          <button onClick={() => setConfirm(false)} disabled={busy}>Edit answers</button>
+          <button className="primary" disabled={busy} onClick={finish}>
+            <Check />
+            {busy?'Saving…':scheduleChange?'Save change':call?'Finish call':'Finish visit'}
+          </button>
+        </div>
       </section>
     )
   return (
@@ -322,45 +329,50 @@ export function VisitForm({
                 ? 'Check in at the counter'
                 : 'Master pin missing'}
           </strong>
-          <div className="split">
+          <div className="split evidence-actions">
             <button type="button" disabled={locating} onClick={locate}>
               <LocateFixed />
               {locating
                 ? 'Locating…'
                 : v.fix
-                  ? '± ' + Math.ceil(v.fix.accuracy) + ' m'
+                  ? 'Refresh location'
                   : 'Get location'}
             </button>
-            <label className="button">
+            <label className="button evidence-scan">
               <Camera />
-              Scan card
+              {v.card?'Scan again':'Scan card'}
               <input
                 className="hidden"
                 type="file"
                 accept="image/*"
                 capture="environment"
+                aria-label="Scan shop card"
                 onChange={async (e) => {
                   const file = e.target.files?.[0]
                   if (file)
                     try {
                       const card = await readCard(file)
                       if (active.current) edit({ card })
-                      setMessage('')
+                      setEvidenceMessage('')
                     } catch (err) {
-                      setMessage(String(err))
+                      if(active.current)setEvidenceMessage(err instanceof Error?err.message:'Could not read the shop card.')
                     }
                 }}
               />
             </label>
           </div>
-          <input
+          <div className="evidence-readout">
+            <small>{v.fix?'Location captured · ±'+Math.ceil(v.fix.accuracy)+' m':'Location pending'}</small>
+            <small>{v.card?'Card code entered':'Card code pending'}</small>
+          </div>
+          <label>Shop card code<input
             maxLength={500}
             placeholder="Shop card code, if available"
             aria-label="Counter card"
             value={v.card}
             onChange={(e) => edit({ card: e.target.value })}
-          />
-          <select
+          /></label>
+          <label>Exception reason<select
             aria-label="Exception reason"
             required={!v.card || !v.fix || !shop.pin || shop.nearby || shop.shared}
             value={v.exception}
@@ -377,10 +389,10 @@ export function VisitForm({
             ].map((x) => (
               <option key={x}>{x}</option>
             ))}
-          </select>
+          </select></label>
           <small>Server checks the card and location after sync. Exceptions go to review.</small>
           {codeMismatch && <small role="alert">This code belongs to a different outlet. Submitting will auto-cancel this visit.</small>}
-          {message && <small role="alert">{message}</small>}
+          {evidenceMessage && <small role="alert">{evidenceMessage}</small>}
         </section>
       )}
       {conversation ? (
@@ -517,6 +529,8 @@ export function VisitForm({
       )}
       <small className="draft-status" role="status">{field.draftSaveFailed?'Draft storage failed. Retry before closing.':field.deviceSaved?'Draft saved on this device':'Saving draft to this device…'}</small>
       {field.draftSaveFailed&&<button type="button" onClick={()=>void field.saveDraft(latest.current)}>Retry saving draft</button>}
+      {message&&<p role="alert">{message}</p>}
+      <div className="visit-footer">
       <button className="primary" disabled={locating}>
         Review recap
         <ArrowRight />
@@ -533,6 +547,7 @@ export function VisitForm({
       >
         Discard draft
       </button>
+      </div>
     </form>
   )
 }

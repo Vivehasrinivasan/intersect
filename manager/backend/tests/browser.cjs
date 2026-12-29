@@ -14,13 +14,42 @@ async function main(){
   const ev=async expression=>{const r=await send('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true});if(r.exceptionDetails)throw Error(r.exceptionDetails.exception?.description);return r.result.value}
   const wait=async text=>{for(let i=0;i<60;i++){if(await ev('document.body.innerText.includes('+JSON.stringify(text)+')'))return;await sleep(150)}throw Error('missing '+text+' '+(await ev('document.body.innerText.slice(0,170)')))}
   const click=async selector=>{await ev('document.querySelector('+JSON.stringify(selector)+').click()'); await sleep(260)}
+  const fill=async(selector,text)=>{
+    await ev('(()=>{const field=document.querySelector('+JSON.stringify(selector)+');field.focus();field.select()})()')
+    await send('Input.insertText',{text})
+  }
+  const choose=async(selector,value)=>ev(`(()=>{const input=document.querySelector(${JSON.stringify(selector)});
+    input.value=${JSON.stringify(value)};input.dispatchEvent(new Event('change',{bubbles:true}))})()`)
+  const cookie=async(port)=>(await send('Network.getCookies',{urls:['http://127.0.0.1:'+port]})).cookies.map(c=>c.name+'='+c.value).join('; ')
+  const fixtureApi=async(port,session,endpoint,body)=>{
+    const response=await fetch('http://127.0.0.1:'+port+'/api/'+endpoint,{
+      headers:{cookie:session,'X-Beatline':'1','Content-Type':'application/json'},
+      ...(body?{method:'POST',body:JSON.stringify(body)}:{})})
+    if(!response.ok)throw Error(endpoint+' returned '+response.status)
+    return response.json()
+  }
+  const managerReply=(t,note)=>({id:crypto.randomUUID(),thread:t.thread,category:t.category,rep:t.rep,
+    code:t.code,visit:t.visit,revision:t.revision,change:'Reply',note})
   const size=async(width,height)=>{await send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});await sleep(300)}
   const snap=async(name)=>{const pic=await send('Page.captureScreenshot');fs.writeFileSync(name+'.png',Buffer.from(pic.data,'base64'))}
   const goto=async port=>{await send('Page.navigate',{url:'http://127.0.0.1:'+port});await sleep(500)}
   try{
     await send('Runtime.enable')
     await size(1380,920)
-    await goto(8199);await wait('Open as');await click('.primary');await wait('Field inbox')
+    await goto(8199);await wait('Open as')
+    await ev(`(()=>{
+      const original=window.fetch;
+      window.overviewRequests=0;
+      window.fetch=async (...args)=>{
+        if(String(args[0]).startsWith('/api/overview')){
+          window.overviewRequests++;
+          if(window.overviewRequests===1)await new Promise(resolve=>setTimeout(resolve,5500));
+        }
+        return original(...args);
+      };
+    })()`)
+    await click('.primary');await wait('Field inbox')
+    if(await ev('window.overviewRequests')!==1)throw Error('Background refresh replaced the initial Manager load')
     await snap('wide');await size(390,844);await snap('mobile')
     console.log('width',await ev('document.body.scrollWidth'))
     await size(1360,900)
@@ -29,16 +58,20 @@ async function main(){
     const code=await ev("(async()=>{const name=document.querySelector('dialog h2').textContent;const d=await(await fetch('/api/overview')).json();return d.shops.find(s=>s.name===name&&s.rep==='BDM003')?.code})()")
     if(!code)throw Error('Could not identify the selected Karur outlet')
     const outletName=await ev("document.querySelector('dialog h2').textContent")
-    await ev("document.querySelector('textarea').value='Call and confirm owner availability'")
+    await fill('dialog textarea','Call and confirm owner availability')
     await click('dialog .primary');await wait('Saved')
     console.log('assignment saved')
+    await click('dialog button[aria-label=Close]')
     await click('.logout');await wait('Open as')
     await goto(8198);await wait('Karur')
     await ev("let inp=document.querySelector('select');inp.value='BDM003';inp.dispatchEvent(new Event('change',{bubbles:true}))")
-    await wait('My beat')
-    await click('nav button:nth-child(3)');await wait('Manager inbox');await click('.managerInbox button')
+    await wait('Open follow-ups')
+    if(!await ev("document.querySelector('.calls .call')?.textContent.includes('Call and confirm owner availability')"))throw Error('Synced manager task missing from the beat preview')
+    await click('.calls .call');await wait('Send response')
+    await click('dialog button[aria-label=Close]')
+    await click('nav button[aria-label=Activity]');await wait('Manager inbox');await click('.managerInbox button.call')
     await wait('Send response')
-    await ev("{const response=document.querySelector('select[aria-label=Response]');response.value='Acknowledge';response.dispatchEvent(new Event('change',{bubbles:true}))}")
+    await choose('dialog select','Acknowledge')
     await ev("document.querySelector('textarea').focus()")
     await send('Input.insertText',{text:'Owner available at noon'})
     await send('Network.enable')
@@ -46,7 +79,7 @@ async function main(){
     await click('dialog .primary');await wait('Offline')
     await send('Network.emulateNetworkConditions',{offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1})
     await ev("window.dispatchEvent(new Event('online'))")
-    await wait('Acknowledged')
+    await wait('· Acknowledge')
     console.log('reply saved')
     const saved=await ev(`(async()=>{const started=new Date().toISOString();
       const pack=await(await fetch('/api/field-pack')).json();
@@ -71,21 +104,59 @@ async function main(){
     await size(320,760)
     await ev("[...document.querySelectorAll('dialog button')].find(b=>b.textContent==='Check GPS evidence').click()")
     await wait('Outside the expected area')
-    if(!await ev(`(()=>{
+    const evidenceChecks=await ev(`(()=>{
       const comparison=document.querySelector('.gps-evidence');
       const report=document.querySelector('.visit-report');
-      return document.activeElement?.textContent==='Location comparison' && comparison.querySelector('svg[role=img]') &&
-        comparison.innerText.includes('133.3 km') && comparison.innerText.includes('33.3 km') &&
-        comparison.innerText.includes('Unregistered') && report.innerText.includes('BDM explanation') &&
-        !document.querySelector('.decision-panel select') &&
-        document.querySelector('.drawer').scrollWidth<=document.querySelector('dialog').clientWidth
-    })()`))throw Error('Location evidence is missing, clipped, or the decision opened before the comparison')
+      return {focused:document.activeElement?.textContent==='Location comparison', diagram:!!comparison.querySelector('svg[role=img]'),
+        distance:comparison.innerText.includes('133.3 km'), separation:comparison.innerText.includes('33.3 km'),
+        card:comparison.innerText.includes('Unregistered'), explanation:report.innerText.includes('BDM explanation'),
+        decisionGated:!document.querySelector('.decision-panel select'),
+        fits:document.querySelector('.drawer').scrollWidth<=document.querySelector('.detail-dialog').clientWidth}
+    })()`)
+    if(!Object.values(evidenceChecks).every(Boolean))throw Error('Location evidence checks: '+JSON.stringify(evidenceChecks))
     await ev("[...document.querySelectorAll('.gps-evidence button')].find(b=>b.textContent==='Continue to review decision').click()")
     if(!await ev("document.activeElement?.tagName==='SELECT' && [...document.activeElement.options].some(o=>o.value==='Accept exception')"))throw Error('GPS review did not open decision')
-    await ev("{const decision=document.activeElement;decision.value='Accept exception';decision.dispatchEvent(new Event('change',{bubbles:true}));document.querySelector('dialog textarea').value='Confirmed the counter with the owner.'}")
-    await click('dialog .primary');await wait('No evidence reviews need your decision')
+    await choose('.decision-panel select','Return report')
+    await fill('dialog textarea','Revise the purchase comparison after confirming the earlier period.')
+    await click('dialog .primary');await wait('Waiting on the BDM')
+    const managerSession=await cookie(8199)
+    const overview=()=>fixtureApi(8199,managerSession,'overview')
+    const review=async()=>(await overview()).threads.find(t=>t.category==='Review'&&t.code===code)
+    await goto(8198);await wait('My beat')
+    await click('nav button[aria-label=Activity]');await wait('Manager inbox')
+    await ev("[...document.querySelectorAll('.managerInbox .call')].find(b=>b.textContent.includes('Visit evidence')).click()")
+    await wait('Send revision')
+    if(!await ev("document.querySelector('dialog textarea:not([name])').value==='Reviewed billing at the counter'"))throw Error('Original report was not prefilled')
+    await fixtureApi(8199,managerSession,'actions',managerReply(await review(),'Use the retailer’s June statement.'))
+    await wait('Use the retailer’s June statement.')
+    await fill('dialog textarea:not([name])','Revised comparison confirmed against June statement.')
+    await fill('dialog textarea[name=note]','The owner supplied the June statement.')
+    await send('Network.emulateNetworkConditions',{offline:true,latency:0,downloadThroughput:-1,uploadThroughput:-1})
+    await click('dialog .primary');await wait('Response saved on this device.')
+    await fixtureApi(8199,managerSession,'actions',managerReply(await review(),'Include the source in your response.'))
+    await send('Network.emulateNetworkConditions',{offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1})
+    await ev("window.dispatchEvent(new Event('online'))")
+    await wait('Response needs attention')
+    await ev("[...document.querySelectorAll('dialog button')].find(b=>b.textContent==='Edit saved response').click()")
+    await wait('Send revision')
+    if(!await ev("document.querySelector('dialog textarea:not([name])').value.includes('Revised comparison')"))throw Error('Offline correction draft was lost')
+    await click('dialog .primary');await wait('· In progress')
+    const fieldSession=await cookie(8198)
+    await goto(8199);await wait('Field inbox')
+    await click('.workload button:first-of-type');await click('.item');await wait('Revised comparison confirmed against June statement.')
+    const returned=await review()
+    await fixtureApi(8198,fieldSession,'sync',{id:crypto.randomUUID(),actor:returned.rep,
+      data:{kind:'reply',thread:returned.thread,revision:returned.revision,change:'Reply',note:'I filed the retailer statement.'}})
+    await wait('I filed the retailer statement.')
+    await ev("[...document.querySelectorAll('dialog button')].find(b=>b.textContent==='Check GPS evidence').click()")
+    await wait('Outside the expected area')
+    await ev("[...document.querySelectorAll('.gps-evidence button')].find(b=>b.textContent==='Continue to review decision').click()")
+    await choose('.decision-panel select','Accept exception')
+    await fill('dialog textarea','Confirmed the counter with the owner.')
+    await click('dialog .primary');await wait('Manager accepted')
+    await click('dialog button[aria-label=Close]')
     await size(1360,900)
-    console.log('manager compared both points and accuracy at 320px before accepting the exception')
+    console.log('GPS review, live messages in both open drawers, offline conflict recovery and structured resubmission passed')
 
     const clickText=async(selector,text)=>{await ev(`[...document.querySelectorAll(${JSON.stringify(selector)})]
       .find(el=>el.textContent.trim().startsWith(${JSON.stringify(text)})).click()`);await sleep(260)}
@@ -93,6 +164,56 @@ async function main(){
       const {actual,available}=await ev('({actual:document.documentElement.scrollWidth,available:innerWidth})')
       if(actual>available)throw Error(label+' overflows the viewport ('+actual+' > '+available+')')
     }
+    await goto(8198);await wait('My beat');await size(320,760)
+    await click('nav button[aria-label=Activity]')
+    await clickText('[role=tab]','Visit history')
+    await fill('input[aria-label="Search visit history"]','nonexistent outlet')
+    await wait('No matching visits')
+    await clickText('main button','Clear search')
+    await click('main .directory .call');await wait('Request survey edit')
+    await clickText('dialog button','Request survey edit')
+    await fill('dialog textarea','Please let me correct the delivery answer.')
+    await clickText('dialog button','Send edit request');await wait('Waiting for edit permission')
+    await goto(8199);await wait('Field inbox')
+    await clickText('#work .chips button','Open work');await wait('Survey edit request')
+    await ev(`(()=>{const row=[...document.querySelectorAll('.work-outlet .item')].find(b=>b.textContent.includes('Survey edit request'));
+      row.closest('details').open=true;row.click()})()`)
+    await wait('Survey review · Edit requested')
+    await clickText('.drawer-shortcuts button','Survey action')
+    if(!await ev("document.activeElement===document.querySelector('.decision-panel select')"))throw Error('Survey shortcut did not focus the decision')
+    await choose('.decision-panel select','Return report')
+    await fill('dialog textarea','Update the delivery answer and resubmit the survey.')
+    await click('dialog .decision-panel .primary');await wait('Waiting on the BDM')
+    await goto(8198);await wait('My beat')
+    await click('nav button[aria-label=Activity]');await clickText('[role=tab]','Visit history')
+    await click('main .directory .call');await wait('Edit survey')
+    await clickText('dialog button','Edit survey');await wait('Send revision')
+    await fill('dialog textarea:not([name])','Revised survey after obtaining permission.')
+    await fill('dialog textarea[name=note]','Delivery was confirmed by the retailer.')
+    await click('dialog .primary');await wait('· In progress')
+    const another=await fixtureApi(8198,fieldSession,'field-pack')
+    const original=another.events.find(item=>item.data.kind==='visit')
+    const started=new Date().toISOString()
+    await fixtureApi(8198,fieldSession,'sync',{id:crypto.randomUUID(),actor:another.rep.code,data:{
+      ...original.data,started,finished:started,fix:null}})
+    await goto(8199);await wait('Field inbox')
+    await clickText('#work .chips button','Survey duplicates')
+    await wait('2 surveys')
+    await clickText('.survey-cards button','Open survey')
+    await choose('.decision-panel select','Archive survey')
+    await fill('dialog textarea','Checked both visits and removed the repeat survey.')
+    await click('dialog .decision-panel .primary');await wait('Survey archived')
+    await click('dialog button[aria-label=Close]')
+    await wait('No repeat surveys match this view.')
+    await ev("document.querySelector('.survey-desk details summary').click()")
+    await clickText('.survey-cards button','View and restore')
+    await choose('.decision-panel select','Restore survey')
+    await fill('dialog textarea','Restore after confirming it was a separate visit.')
+    await click('dialog .decision-panel .primary');await wait('2 submissions')
+    await click('dialog button[aria-label=Close]')
+    await assertFits('Manager survey desk')
+    console.log('Grouped follow-ups, survey edit approval, duplicate comparison, archive and restore passed')
+    await size(1360,900)
     await goto(8198);await wait('Request cover')
     await size(390,844)
     await clickText('main button','Request cover');await wait('Choose outlets')
@@ -126,7 +247,7 @@ async function main(){
     await clickText('nav button','Monthly summary');await wait('Temporary cover assignments')
     if(!await ev("document.querySelectorAll('.monthly-report .report-table-wrap:last-child tbody tr').length >= 2"))throw Error('Cover assignments missing from monthly summary')
     await goto(8198);await wait('Your cover request was approved')
-    await clickText('nav button:nth-child(5)','Cover');await wait('Approved')
+    await click('nav button[aria-label="Temporary cover"]');await wait('Approved')
     if(await ev("document.querySelectorAll('.cover-entry').length !== 1"))throw Error('The request appeared more than once')
     await click('button[aria-label=Profile]');await clickText('dialog button','Sign out');await wait('Choose your BDM account')
     await ev(`{const select=document.querySelector('select');select.value=${JSON.stringify(recipient)};select.dispatchEvent(new Event('change',{bubbles:true}))}`)
@@ -134,7 +255,7 @@ async function main(){
     await click('nav button[aria-label=Outlets]');await clickText('.outlet-groups button','Temporary')
     await click('.directory .shopRow');await wait('Open six-month visit report')
     await clickText('dialog button','Open six-month visit report');await wait('Report month')
-    await click('dialog button[aria-label=Close]');await click('button[aria-label="Sync status"]')
+    await click('dialog button[aria-label=Close]');await click('button[aria-label^="Sync status"]')
     await clickText('dialog button','Sync now');await wait('Share location for cover planning?')
     await clickText('dialog button','Skip')
     if(await ev("document.querySelector('.cover-location') !== null"))throw Error('Location prompt was not skipped')
@@ -166,7 +287,7 @@ async function main(){
     console.log('completed cover shown for covering and requesting BDMs')
 
     await size(320,760)
-    for(const [tab,heading] of [['My beat','beat'],['Outlets','My outlets'],['Follow-ups','Follow-ups'],
+    for(const [tab,heading] of [['My beat','beat'],['Outlets','My outlets'],
       ['Activity','Activity'],['Temporary cover','Assigned to me']]){
       await click('nav button[aria-label="'+tab+'"]');await wait(heading);await assertFits('BDM '+tab)
     }
@@ -178,6 +299,8 @@ async function main(){
     await click('.directory .shopRow');await clickText('dialog button','Start visit')
     await wait('Visit outcome')
     if(!await ev("document.querySelector('dialog .sheet').scrollWidth <= document.querySelector('dialog').clientWidth"))throw Error('Visit form overflow')
+    if(!await ev(`(()=>{const scanner=document.querySelector('.evidence-scan input');scanner.focus();
+      return scanner===document.activeElement&&getComputedStyle(scanner.closest('label')).outlineStyle==='solid'})()`))throw Error('Shop-card scanner lacks a visible keyboard focus target')
 
     await size(1360,900)
     await goto(8199);await wait('Field inbox')
@@ -194,7 +317,13 @@ async function main(){
     await size(320,760)
     for(const [tab,heading] of [['Needs action','Field inbox'],['Daily beats','Team refresh'],['Coverage','Historical reach'],
       ['Visits','Submissions'],['Commercial','Orders'],['Monthly summary','Temporary cover assignments']]){
-      await clickText('nav button',tab);await wait(heading);await assertFits('Manager '+tab)
+      await click('button[aria-label="Open sections menu"]')
+      await clickText('.nav-drawer button',tab);await wait(heading);await assertFits('Manager '+tab)
+    }
+    if(!await ev(`(()=>{const report=document.querySelector('[aria-label="Monthly visit reports"]');
+      const date=report.querySelector('[data-label="Visit date"]');
+      return report.scrollWidth<=report.clientWidth && getComputedStyle(date,'::before').content.includes('Visit date')})()`)){
+      throw Error('Monthly report still requires side-to-side scrolling on a phone')
     }
     console.log('all primary screens fit at 320px and selected summary stays readable on hover')
   }finally{ws.send(JSON.stringify({id:++id,method:'Browser.close'}));ws.close()}

@@ -1,6 +1,6 @@
 import { openDB } from 'idb'
 import { useEffect, useRef, useState } from 'react'
-import { coverDays, localDay, type Change, type Pack, type Profile, type Visit } from './models'
+import { coverDays, localDay, type Change, type Pack, type Profile, type Reply, type Visit } from './models'
 
 // Leave the previous demo store isolated so an old draft cannot reach this database.
 const db = openDB('beatline-postgres', 1, {
@@ -9,7 +9,7 @@ const db = openDB('beatline-postgres', 1, {
     database.createObjectStore('queue', { autoIncrement: true })
   },
 })
-type Pending = { id: string; actor: string; data: Change }
+type Pending = { id: string; actor: string; data: Change; issue?:string }
 class ApiError extends Error {
   constructor(
     public status: number,
@@ -73,7 +73,7 @@ function preview(pack: Pack, queue: Pending[]) {
         copy.revision = data.revision + 1
       }
     } else if (!copy.events.some((e) => e.id === op.id)) {
-      copy.events.unshift({ id: op.id, data, result: { status: 'Saved on device' } })
+      copy.events.unshift({ id: op.id, data, syncIssue:op.issue, result: { status: 'Saved on device' } })
     }
   }
   return copy
@@ -98,6 +98,7 @@ export function useField() {
   const alive = useRef(true)
   const repeat = useRef(false)
   const changingAccount = useRef(false)
+  const conversationVersion = useRef<number | undefined>(undefined)
 
   async function refreshStorage() {
     if (!navigator.storage?.estimate) return
@@ -136,7 +137,7 @@ export function useField() {
     await tx.done
     if (version === draftWrite.current) setDraft(savedDraft)
     if (!week.current) week.current = snapshot.week
-    setPending(queue.filter((op) => op.actor === snapshot.rep.code).length)
+    setPending(queue.filter((op) => op.actor === snapshot.rep.code && !op.issue).length)
     const expired = Date.now() - Date.parse(snapshot.synced) > 43200000
     setSessionExpired(expired)
     if (expired && navigator.onLine) {
@@ -156,23 +157,31 @@ export function useField() {
     syncing.current = true
     setBusy(true)
     let active: Pending | undefined
+    let blocked = false
     const accepted: IDBValidKey[] = []
     try {
       const store = await db
       const keys = await store.getAllKeys('queue')
       for (const key of keys) {
         active = await store.get('queue', key)
-        if (!active || active.actor !== actor.current) {
+        if (!active || active.actor !== actor.current || active.issue || (blocked && active.data.kind !== 'reply')) {
           active = undefined
           continue
         }
         try {
-          await api('sync', active)
+          await api('sync', {id:active.id, actor:active.actor, data:active.data})
         } catch (err) {
+          if (active.data.kind === 'reply' && err instanceof ApiError && err.status !== 401) {
+            if (err.status < 500) await store.put('queue', {...active, issue:err.message}, key)
+            active = undefined
+            continue
+          }
           if (!(err instanceof ApiError) || err.status === 401 || err.status >= 500) throw err
           setRejected(active)
           setError(err.message)
-          break
+          blocked = true
+          active = undefined
+          continue
         }
         accepted.push(key)
         active = undefined
@@ -185,18 +194,35 @@ export function useField() {
       }
       week.current = fresh.week
       const tx = store.transaction(['local', 'queue'], 'readwrite', {durability:'strict'})
+      if (fresh.managerIssue) {
+        const cached:Pack|undefined = await tx.objectStore('local').get('pack')
+        if (cached?.rep.code === fresh.rep.code) {
+          const archived = new Set([...(cached.survey_archive_keys || []),...(fresh.survey_archive_keys || [])])
+          fresh.survey_archive_keys = [...archived]
+          fresh.reports = fresh.reports?.filter(report=>!archived.has(report.rep+':'+report.id))
+          fresh.events = fresh.events.map(entry=>archived.has(fresh.rep.code+':'+entry.id)?{...entry,survey_archived:true}:entry)
+          const previous = new Map(cached.threads?.map(thread=>[thread.thread,thread]))
+          for (const thread of fresh.threads || []) {
+            const old = previous.get(thread.thread)
+            if (!old || old.revision <= thread.revision) previous.set(thread.thread,thread)
+          }
+          // Cover access continues to come from the server, including when the office is unavailable.
+          fresh.threads = [...previous.values()].filter(thread=>!['Cover','Cover request'].includes(thread.category))
+            .concat((fresh.threads || []).filter(thread=>['Cover','Cover request'].includes(thread.category)))
+        }
+      }
       await tx.objectStore('local').put(fresh, 'pack')
       for (const key of accepted) await tx.objectStore('queue').delete(key)
       await tx.done
       setLogin(false)
       setOnline(true)
       setSessionExpired(false)
-      if (!active) {
+      if (!blocked) {
         setRejected(undefined)
         setError('')
       }
       await display()
-      return !active
+      return !blocked
     } catch (err) {
       if (actor.current) await display()
       if (err instanceof ApiError && err.status === 401) setLogin(true)
@@ -240,9 +266,23 @@ export function useField() {
     window.addEventListener('focus', refresh)
     document.addEventListener('visibilitychange', refresh)
     const timer = setInterval(refresh, 30000)
+    let checking = false
+    const chatTimer = setInterval(async () => {
+      const account = actor.current
+      if (!account || !navigator.onLine || document.hidden || checking || syncing.current || changingAccount.current) return
+      checking = true
+      try {
+        const {version} = await api<{version:number}>('conversation-version')
+        if (alive.current && actor.current === account && version !== conversationVersion.current && await sync()) {
+          conversationVersion.current = version
+        }
+      } catch { /* The next check or regular field sync retries. */ }
+      finally { checking = false }
+    }, 4000)
     return () => {
       alive.current = false
       clearInterval(timer)
+      clearInterval(chatTimer)
       window.removeEventListener('online', refresh)
       window.removeEventListener('offline', handleOffline)
       window.removeEventListener('focus', refresh)
@@ -289,6 +329,12 @@ export function useField() {
       }
       await tx.objectStore('local').delete(draftKey)
     }
+    if (data.kind === 'reply') {
+      const queued:Pending[] = await tx.objectStore('queue').getAll()
+      if (queued.some(op=>op.actor===actor.current && op.data.kind==='reply' && op.data.thread===data.thread)) {
+        throw Error('A response is already saved for this conversation.')
+      }
+    }
     await tx.objectStore('queue').add({ id: crypto.randomUUID(), actor: actor.current, data })
     if (data.kind === 'reply') await tx.objectStore('local').delete('reply:' + actor.current + ':' + data.thread)
     await tx.done
@@ -307,9 +353,6 @@ export function useField() {
       if (draft) throw Error('Finish the current draft first.')
       await tx.objectStore('local').put(op.data, 'draft:' + actor.current)
     }
-    if (op.data.kind === 'reply') {
-      await tx.objectStore('local').put(op.data.note, 'reply:' + actor.current + ':' + op.data.thread)
-    }
     await cursor.delete()
     await tx.done
     await display()
@@ -324,6 +367,7 @@ export function useField() {
       void navigator.storage?.persist?.().catch(() => false)
       await (await db).delete('local', 'pack')
       actor.current = session.code
+      conversationVersion.current = undefined
       week.current = ''
       setPack(undefined)
       setRejected(undefined)
@@ -344,9 +388,25 @@ export function useField() {
       throw err
     }
   }
-  async function recoverNote(thread:string) {
+  async function restoreReply(thread:string, recover=false):Promise<Reply|string|undefined> {
     const storage=await db
-    return storage.get('local','reply:'+actor.current+':'+thread)
+    const tx = storage.transaction(['local','queue'],'readwrite',{durability:'strict'})
+    const key = 'reply:'+actor.current+':'+thread
+    let cursor = recover ? await tx.objectStore('queue').openCursor() : null
+    while (cursor) {
+      const op:Pending = cursor.value
+      if (op.actor === actor.current && op.data.kind === 'reply' && op.data.thread === thread && op.issue) {
+        await tx.objectStore('local').put(op.data,key)
+        await cursor.delete()
+        await tx.done
+        await display()
+        return op.data
+      }
+      cursor = await cursor.continue()
+    }
+    const saved = await tx.objectStore('local').get(key)
+    await tx.done
+    return saved
   }
   return {
     pack,
@@ -363,7 +423,7 @@ export function useField() {
     draftSaveFailed,
     refreshStorage,
     recover,
-    recoverNote,
+    restoreReply,
     sync,
     submit,
     saveDraft,

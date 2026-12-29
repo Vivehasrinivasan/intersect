@@ -25,7 +25,8 @@ def authenticated(request: Request):
 
 
 def create_app(*, local=False):
-    if not local and (len(config.SECRET) < 32 or not config.PASSWORD):
+    passwordless = local or config.PASSWORDLESS
+    if not local and (len(config.SECRET) < 32 or (not passwordless and not config.PASSWORD)):
         raise RuntimeError("Configure MANAGER_SESSION_SECRET and MANAGER_PASSWORD_HASH")
     app = FastAPI(title="Intersect Manager", docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(SessionMiddleware, secret_key=token_urlsafe(48) if local else config.SECRET,
@@ -45,6 +46,8 @@ def create_app(*, local=False):
         response.headers["X-Frame-Options"] = "DENY"
         if request.url.path.startswith("/api/"):
             response.headers["Cache-Control"] = "private, no-store"
+        elif request.url.path in ("/", "/index.html"):
+            response.headers["Cache-Control"] = "no-cache"
         return response
 
     @app.exception_handler(SQLAlchemyError)
@@ -53,12 +56,12 @@ def create_app(*, local=False):
 
     @app.get("/api/account")
     def account(request: Request):
-        return dict(local=local, name=config.NAME if local or request.session.get("manager") else "Manager",
+        return dict(local=passwordless, name=config.NAME if passwordless or request.session.get("manager") else "Manager",
                     signedIn=request.session.get("manager") == "M001")
 
     @app.post("/api/login")
     def login(body: Credentials, request: Request):
-        if not local and not matches(body.password, config.PASSWORD):
+        if not passwordless and not matches(body.password, config.PASSWORD):
             raise HTTPException(401, "Check the manager password")
         request.session.clear()
         request.session["manager"] = "M001"

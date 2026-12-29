@@ -164,7 +164,7 @@ export function OfflineMapsPanel({
         <details>
           <summary>Territory map packs ({catalog.length})</summary>
           <div className="map-catalog">
-            {catalog
+            {[...catalog]
               .sort((a, b) => Number(b.id === currentPackId) - Number(a.id === currentPackId))
               .map((item) => {
                 const saved = installed.find((p) => p.kind === 'territory' && p.packId === item.id)
@@ -181,7 +181,7 @@ export function OfflineMapsPanel({
                     </div>
                     {saved ? (
                       <button type="button" disabled={Boolean(busyId)} onClick={() => void removePack(saved.id, item.id)}>
-                        Delete
+                        Remove map
                       </button>
                     ) : (
                       <button type="button" disabled={!available || Boolean(busyId)} onClick={() => void downloadTerritory(item)}>

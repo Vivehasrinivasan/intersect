@@ -42,6 +42,18 @@ def active_cover(thread):
     return thread and thread["state"] not in CLOSED
 
 
+def covered_month_codes(threads, owner):
+    """Map YYYY-MM -> outlet codes delegated away from owner via approved (non-cancelled) cover."""
+    months = {}
+    for thread in threads:
+        if (thread.get("category") == "Cover"
+                and thread.get("owner") == owner
+                and thread.get("state") != "Cancelled"
+                and len(thread.get("due") or "") >= 7):
+            months.setdefault(thread["due"][:7], set()).add(thread["code"])
+    return months
+
+
 def cover_conversations(field, since, codes):
     events = field.scalars(select(Event).where(Event.kind == "visit", Event.received >= since,
         Event.payload["code"].as_string().in_(codes),

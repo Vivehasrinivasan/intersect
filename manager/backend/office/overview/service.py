@@ -1,6 +1,7 @@
 from collections import defaultdict
 from datetime import datetime, timedelta
 from hashlib import blake2b
+from json import dumps
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -10,7 +11,9 @@ from src.shared.database import Event, Outlet, Plan, Rep
 from src.modules.planning.service import prioritize, calendar
 from src.modules.planning.routes import beat_revisions
 from src.modules.visits.location import public_result
-from src.modules.coordination.store import action_for, history, Cohort, CoverRequest, Pulse
+from src.modules.coordination.cover import covered_month_codes
+from src.modules.coordination.store import (amended, history, is_survey, source_thread, survey_archived,
+                                            thread_status, visit_corrections, Cohort, CoverRequest, Pulse)
 
 
 def local_day(stamp):
@@ -68,15 +71,6 @@ def evidence(rows):
         yield result
 
 
-def source_thread(event, category, owner):
-    v = event.payload
-    return dict(thread=f"{event.rep}:{event.id}:{category}", revision=0, visit=event.id, owner=owner,
-                rep=event.rep, category=category, code=v["code"], decision="", state="Requested",
-                due=(v.get("due") or "") if category in ("Promise", "Cover request") else "",
-                messages=[dict(actor=event.rep, change="Request cover", at=event.received,
-                               note=v["action"])] if category == "Cover request" else [])
-
-
 def combine(events, visits, outlets, threads, resolved):
     by_key = {t["thread"]: t for t in threads}
     for event in events:
@@ -84,14 +78,15 @@ def combine(events, visits, outlets, threads, resolved):
         categories = []
         if visits[event.rep, event.id]["flags"]:
             categories.append("Review")
-        if v["outcome"] == "Cover request":
-            categories.append("Cover request")
-        elif v["action"]:
-            categories.append("Promise")
-        if v["quantity"]:
-            categories.append("Order")
-        if v["payment"] != "None":
-            categories.append("Collection")
+        if not event.result.get("cancelled") and event.result["status"] != "Auto-cancelled":
+            if v["outcome"] == "Cover request":
+                categories.append("Cover request")
+            elif v["action"]:
+                categories.append("Promise")
+            if v["quantity"]:
+                categories.append("Order")
+            if v["payment"] != "None":
+                categories.append("Collection")
         for category in categories:
             template = source_thread(event, category, outlets[v["code"]].rep)
             t = by_key.setdefault(template["thread"], template)
@@ -101,8 +96,11 @@ def combine(events, visits, outlets, threads, resolved):
                 if not t["revision"]:
                     t["state"] = "Resolved"
     sources = {(event.rep, event.id): event for event in events}
+    archived = {(t["rep"], t["visit"]) for t in by_key.values()
+                if t["category"] == "Survey" and survey_archived(t)}
     for thread in by_key.values():
-        thread["action_for"] = action_for(thread, sources.get((thread["rep"], thread["visit"])))
+        key = thread["rep"], thread["visit"]
+        thread_status(thread, sources.get(key), archived=key in archived)
     return list(by_key.values())
 
 
@@ -119,6 +117,30 @@ def cohort(office, day, today, codes):
         office.rollback()
         return office.get(Cohort, day).codes, True
     return codes, True
+
+
+def flag_repeat_surveys(events, visits, archives, today):
+    """Flag current-month candidates by outlet. Matching answers are evidence for comparison."""
+    outlets, matches = defaultdict(list), defaultdict(list)
+    start = today[:7] + "-01"
+    for event in events:
+        key = event.rep, event.id
+        row = visits[key]
+        if key in archives or not start <= row["day"] <= today or not is_survey(event):
+            continue
+        code = event.payload["code"]
+        outlets[code].append(row)
+        answer = dumps({field: event.payload.get(field) for field in
+                        ("review", "blocker", "review_previous", "review_current", "questions")}, sort_keys=True)
+        matches[code, row["day"], answer].append(row)
+    for group in outlets.values():
+        if len(group) > 1:
+            for row in group:
+                row["survey_repeat"] = len(group)
+    for group in matches.values():
+        if len(group) > 1:
+            for row in group:
+                row["survey_match"] = True
 
 
 def overview(field, office, target):
@@ -143,14 +165,23 @@ def overview(field, office, target):
             visits[key]["data"].update({k: event.payload[k] for k in ("review", "blocker", "questions")})
             visits[key]["notes_updated"] = event.received
     threads = combine(events, visits, outlets, history(office), resolved)
+    archives = {(t["rep"], t["visit"]) for t in threads if t["category"] == "Survey" and t["archived"]}
+    flag_repeat_surveys(events, visits, archives, today)
+    for key, change in visit_corrections(office).items():
+        if key in visits:
+            row = visits[key]
+            row["data"] = amended(row["data"], change, row.get("notes_updated", ""))
+            row["amended_at"] = max(at for _, at in change.values())
     decisions = {(t["rep"], t["visit"]): t for t in threads if t["category"] == "Review"}
     latest = {}
     for key, v in visits.items():
+        v["survey_archived"] = key in archives
         review = decisions.get(key, {})
         v["accepted"] = (review.get("decision") == "Accept exception"
                          and review.get("state") in ("Resolved", "Confirmed"))
         v["supported"] = v["accepted"] or (v["evidence"]["status"] == "Supported"
-                            and not review.get("revision") and not set(v["flags"]) - {"Audit sample"})
+                            and not review.get("decision") and review.get("state") != "Cancelled"
+                            and not set(v["flags"]) - {"Audit sample"})
         if v["supported"] and v["day"] <= today and v["data"]["outcome"] in ("Owner", "Staff"):
             code = v["data"]["code"]
             latest[code] = max(v["day"], latest.get(code, ""))
@@ -181,7 +212,8 @@ def overview(field, office, target):
     team = []
     for code, rep in reps.items():
         plan, edits = plans.get(code), changes[code]
-        stops = plan.days.get(day, []) if plan else []
+        blocked = covered_month_codes(threads, code).get(day[:7], set())
+        stops = [s for s in (plan.days.get(day, []) if plan else []) if s not in blocked]
         baseline = edits[0].result.get("baseline") if edits else None
         team.append(dict(code=code, name=rep.name, territory=rep.territory,
             sync=pulses.get(code), planned=stops, hasPlan=bool(plan),

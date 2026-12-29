@@ -13,9 +13,14 @@ export function VisitReport({visit,overview,checkEvidence}:{visit:Visit;overview
   return <section className="visit-report" aria-label="Visit report">
     <div className="report-heading">
       <h3>Visit report</h3>
+      {visit.survey_archived&&<span className="survey-alert">Survey archived</span>}
+      {visit.survey_repeat&&<span className="survey-alert">
+        {visit.survey_match?'Matching same-day answers':'Repeat survey this month'} · {visit.survey_repeat} submissions
+      </span>}
       <strong>{outcome} · {visitor?.name||'Former BDM'}{visitor?.territory&&` · ${visitor.territory}`}{visit.cover&&' · Temporary cover'}</strong>
       <p>{dateLabel(visit.day)} · {visitTime.format(new Date(data.started))} to {visitTime.format(new Date(data.finished))} IST</p>
       <small>Synced {stamp(visit.at)} IST</small>
+      {visit.amended_at&&<small>Corrected in follow-up {stamp(visit.amended_at)} IST</small>}
     </div>
     {conversation&&<>
       <section className="report-section">

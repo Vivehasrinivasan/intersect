@@ -92,9 +92,15 @@ export interface Thread {
   category: string
   revision: number
   due: string
+  opened?: string
   state: string
   decision: string
   action_for?: 'BDM' | 'Manager' | null
+  confirmation_for?: 'BDM' | 'Manager'
+  request?: string | null
+  correction_kind?: Correction['kind'] | null
+  edit_requested?: boolean
+  archived?: boolean
   outlet_name?: string
   outlet_territory?: string
   rep_name?: string
@@ -102,9 +108,13 @@ export interface Thread {
   owner_name?: string
   owner_territory?: string
   completed_by?: string
-  messages: {actor: string; actor_name?: string; change: string; note: string; at: string}[]
+  messages: {actor: string; actor_name?: string; change: string; note: string; at: string; correction?: Correction['kind']}[]
 }
-export type Reply = { kind: 'reply'; thread: string; revision: number; change: string; note: string }
+export type Correction =
+  | { kind:'report'; review:string; blocker:string; review_previous:string|null; review_current:string|null; questions:SurveyAnswer[] }
+  | { kind:'order'; order:string; quantity:number }
+  | { kind:'collection'; amount:number; reference:string }
+export type Reply = { kind: 'reply'; thread: string; revision: number; change: string; note: string; correction?:Correction }
 export type SurveyAnswer = { question: string; answer: string }
 export type VisitNote = { kind: 'visit_note'; visit: string; review: string; blocker: string; questions: SurveyAnswer[] }
 export type Change = Beat | Visit | Resolution | Reply | VisitNote
@@ -116,11 +126,16 @@ export const coverDays = (s:Shop) => s.cover_days ?? (s.cover_day ? [s.cover_day
 export interface Entry {
   id: string
   data: Change
+  received?: string
+  syncIssue?: string
+  report_amended_at?: string
+  survey_archived?: boolean
   result: { status: string; proximity?: string; card?: string; cover?: boolean; cover_request?: string; cancelled?: boolean; cancel_reason?: string }
 }
 export type VisitEntry = Entry & { data: Visit }
 export interface Pack {
   reports?: OutletReportEntry[]
+  survey_archive_keys?: string[]
   beat_history?: {revision:number; at:string; reason:string; before:Record<string,string[]>|null; days:Record<string,string[]>}[]
   threads?: Thread[]
   cover_requests?: CoverRequest[]
@@ -159,13 +174,14 @@ export function comparison(shop: Shop) {
 export const directions = (s: Shop) =>
   'https://www.google.com/maps/dir/?api=1&destination=' + s.pin?.join(',')
 export function visits(pack: Pack) {
-  const notes = new Map<string, VisitNote>()
+  const notes = new Map<string, {data:VisitNote; received?:string}>()
   for (const entry of pack.events) {
-    if (entry.data.kind === 'visit_note' && !notes.has(entry.data.visit)) notes.set(entry.data.visit, entry.data)
+    if (entry.data.kind === 'visit_note' && !notes.has(entry.data.visit)) notes.set(entry.data.visit, {data:entry.data, received:entry.received})
   }
   return pack.events.filter((e): e is VisitEntry => e.data.kind === 'visit').map(entry => {
     const note = notes.get(entry.id)
-    return note ? {...entry, data: {...entry.data, review: note.review, blocker: note.blocker, questions: note.questions}} : entry
+    if (!note || (note.received && entry.report_amended_at && note.received < entry.report_amended_at)) return entry
+    return {...entry, data: {...entry.data, review: note.data.review, blocker: note.data.blocker, questions: note.data.questions}}
   })
 }
 export function tasks(pack: Pack) {

@@ -589,7 +589,7 @@ export function OfflineMapView({
       {anchorMode && (
         <div className="omap-banner" role="status">
           Tap your current street or junction on the map.
-          <button type="button" onClick={() => setAnchorMode(false)}><X size={15} /></button>
+          <button type="button" aria-label="Cancel choosing a start point" onClick={() => setAnchorMode(false)}><X size={15} /></button>
         </div>
       )}
       {!anchorMode && anchor && (
@@ -636,6 +636,7 @@ export function OfflineMapView({
           type="button"
           className={'omap-icon-btn' + (followGps && !anchor ? ' active' : '')}
           aria-label="Center on my GPS"
+          aria-pressed={followGps&&!anchor}
           onClick={() => {
             setAnchor(null)
             setAnchorLabel('')
@@ -651,6 +652,7 @@ export function OfflineMapView({
           type="button"
           className={'omap-icon-btn' + (anchorMode || anchor ? ' active' : '')}
           aria-label="Set my start point on map (no GPS)"
+          aria-pressed={anchorMode||!!anchor}
           title="Set start point manually"
           onClick={() => setAnchorMode((v) => !v)}
         >
@@ -660,7 +662,7 @@ export function OfflineMapView({
 
       <div ref={bottomRef} className="omap-bottom card">
         {nextStep ? (
-          <button type="button" className="omap-cue" onClick={() => setShowSteps((v) => !v)}>
+          <button type="button" className="omap-cue" aria-expanded={showSteps} onClick={() => setShowSteps((v) => !v)}>
             <RouteIcon size={18} />
             <span>
               <strong>{nextStep.text}</strong>
@@ -670,7 +672,7 @@ export function OfflineMapView({
                   : origin && destPin
                     ? `Heading ${headingDir} · `
                     : ''}
-                Step {stepProg.index + 1} of {route?.steps.length || 0} · Tap for directions
+                Step {stepProg.index + 1} of {route?.steps.length || 0} · {showSteps?'Hide steps':'Show steps'}
               </small>
             </span>
           </button>

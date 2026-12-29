@@ -10,8 +10,9 @@ from ..auth.routes import current_rep
 from ..visits.schema import Beat
 from ..visits.location import public_result
 from .service import prioritize, propose, eligible
-from ..coordination.store import CoverRequest, office_engine, inbox, covered, action_for
-from ..coordination.cover import active_cover, cover_threads, field_cover_progress, request_view
+from ..coordination.store import (CoverRequest, amended, archived_surveys, office_engine, inbox, covered,
+                                  field_categories, source_thread, thread_status, visit_corrections)
+from ..coordination.cover import active_cover, cover_threads, covered_month_codes, field_cover_progress, request_view
 
 router = APIRouter()
 
@@ -30,7 +31,7 @@ def beat_revisions(events):
         previous = days
 
 
-def outlet_reports(db, visible, today, people):
+def outlet_reports(db, visible, today, people, corrections, archives):
     start_month = today.year * 12 + today.month - 6
     year, month = divmod(start_month, 12)
     start = date(year, month + 1, 1)
@@ -38,6 +39,8 @@ def outlet_reports(db, visible, today, people):
                        Event.payload["code"].as_string().in_(visible)).order_by(Event.received.desc(), Event.id.desc()))
     reports = []
     for event in visits:
+        if (event.rep, event.id) in archives:
+            continue
         data = event.payload
         day = datetime.fromisoformat(data["started"]).astimezone(IST).date()
         if data["outcome"] in ("Call", "Skipped", "Cover request") or not start <= day <= today:
@@ -48,6 +51,7 @@ def outlet_reports(db, visible, today, people):
                             data={k: v for k, v in data.items() if k not in ("fix", "card")}))
     if reports:
         by_key = {(report["rep"], report["id"]): report for report in reports}
+        edited_at = {}
         # Query revisions within the same bounded window, avoiding per-visit requests.
         edits = db.scalars(select(Event).where(Event.kind == "visit_note", Event.received >= start.isoformat())
                            .order_by(Event.received, Event.id))
@@ -55,6 +59,9 @@ def outlet_reports(db, visible, today, people):
             report = by_key.get((edit.rep, edit.payload["visit"]))
             if report:
                 report["data"].update({key: edit.payload[key] for key in ("review", "blocker", "questions")})
+                edited_at[edit.rep, edit.payload["visit"]] = edit.received
+        for key, report in by_key.items():
+            report["data"] = amended(report["data"], corrections.get(key, {}), edited_at.get(key, ""))
     return reports
 
 
@@ -86,6 +93,16 @@ def validate_plan(db, rep, beat):
     allowed = {s.code for s in db.scalars(select(Outlet).where(Outlet.rep == rep)) if eligible(s.data)}
     if not set(codes) <= allowed:
         raise HTTPException(403, "Check assigned outlets and account status")
+    try:
+        if office_engine():
+            with Session(office_engine()) as office:
+                excluded = covered_month_codes(inbox(office, rep), rep)
+            for day, stops in beat.days.items():
+                blocked = excluded.get(day.isoformat()[:7], set())
+                if any(code in blocked for code in stops):
+                    raise HTTPException(409, "An outlet under temporary cover is removed from your beat for that month.")
+    except (SQLAlchemyError, RuntimeError):
+        pass
     original = db.get(Plan, (rep, beat.week.isoformat()))
     baseline = original.days if original and beat.revision == 0 else None
     changed = db.execute(update(Plan).where(Plan.rep == rep, Plan.week == beat.week.isoformat(),
@@ -102,13 +119,17 @@ def pack(week: date | None = None, rep: Rep = Depends(current_rep), db: Session 
     monday = week or today
     monday -= timedelta(days=monday.weekday())
     shops = [dict(s.data, territory=rep.territory) for s in db.scalars(select(Outlet).where(Outlet.rep == rep.code))]
-    threads, requests, manager_issue = [], [], False
+    threads, requests, corrections, archives, manager_issue = [], [], {}, set(), False
     try:
         if office_engine():
             with Session(office_engine()) as office:
                 threads = inbox(office, rep.code)
                 requests = list(office.scalars(select(CoverRequest).where(CoverRequest.owner == rep.code)
                                               .order_by(CoverRequest.created.desc())))
+                corrections = visit_corrections(office, rep=rep.code)
+                archives = archived_surveys(office, rep=rep.code)
+        else:
+            manager_issue = True
     except (SQLAlchemyError, RuntimeError):
         manager_issue = True
     slots = cover_threads(threads)
@@ -126,7 +147,7 @@ def pack(week: date | None = None, rep: Rep = Depends(current_rep), db: Session 
                  if s.rep != rep.code and all(slots[day, s.code]["owner"] == s.rep for day in upcoming[s.code])]
     reviewed = {t["visit"] for t in threads if t["category"] == "Review" and
                 t["decision"] == "Accept exception" and t["state"] in ("Resolved", "Confirmed")}
-    under_review = {t["visit"] for t in threads if t["category"] == "Review"}
+    under_review = {t["visit"] for t in threads if t["category"] == "Review" and t["decision"]}
     events = list(db.scalars(select(Event).where(Event.rep == rep.code, Event.kind != "beat")
                              .order_by(Event.received.desc(), Event.id.desc())))
     sources = {event.id: event for event in events if event.kind == "visit"}
@@ -140,32 +161,67 @@ def pack(week: date | None = None, rep: Rep = Depends(current_rep), db: Session 
     request_shops = {item.code: item for item in db.scalars(select(Outlet).where(
         Outlet.code.in_(request_codes), Outlet.rep == rep.code))} if request_codes else {}
     progress = field_cover_progress(db, slots, requests)
+    visible = {s["code"] for s in shops + extra}
+    existing_threads = {(t["visit"], t["category"]) for t in threads}
+    resolved = {event.payload["visit"]: event for event in events if event.kind == "resolve"}
+    for source in sources.values():
+        data = source.payload
+        categories = [category for category in field_categories(source) if (source.id, category) not in existing_threads]
+        prior_cover_report = source.result.get("cover") and data["outcome"] in ("Owner", "Staff")
+        if not categories or not (data["code"] in visible or prior_cover_report):
+            continue
+        owner = db.get(Outlet, data["code"])
+        if not owner:
+            continue
+        for category in categories:
+            thread = source_thread(source, category, owner.rep)
+            thread["opened"] = source.received
+            if category == "Promise":
+                thread["messages"] = [dict(actor=rep.code, change="Visit follow-up", at=source.received, note=data["action"])]
+                if resolution := resolved.get(source.id):
+                    thread["state"] = "Resolved"
+                    thread["messages"].append(dict(actor=rep.code, change="Resolve", at=resolution.received,
+                                                   note=resolution.payload["note"]))
+            threads.append(thread)
+    thread_codes = {t["code"] for t in threads} - visible
+    thread_directory = {shop.code: (shop.data["name"], owner.territory)
+                        for shop, owner in db.execute(select(Outlet, Rep).join(Rep, Outlet.rep == Rep.code)
+                                                      .where(Outlet.code.in_(thread_codes)))} if thread_codes else {}
     for thread in threads:
-        thread["action_for"] = action_for(thread, sources.get(thread["visit"]))
+        thread_status(thread, sources.get(thread["visit"]), archived=(thread["rep"], thread["visit"]) in archives)
         thread["rep_name"], thread["rep_territory"] = people.get(thread["rep"], ("Assigned BDM", ""))
         thread["owner_name"], thread["owner_territory"] = people.get(thread["owner"], ("Primary BDM", ""))
         for message in thread["messages"]:
             message["actor_name"] = people.get(message["actor"], ("Manager" if message["actor"] == "Manager" else "BDM", ""))[0]
         if thread["category"] == "Cover" and thread["code"] in cover_directory:
             thread["outlet_name"], thread["outlet_territory"] = cover_directory[thread["code"]]
+        elif thread["code"] in thread_directory:
+            name, territory = thread_directory[thread["code"]]
+            thread["outlet_name"] = name if name != thread["code"] else "Outlet name unavailable"
+            thread["outlet_territory"] = territory
         if thread["category"] == "Cover":
             completed = progress.get((thread["due"], thread["code"], thread["visit"]))
             if completed:
                 thread["completed_by"] = people.get(completed.rep, ("Former BDM", ""))[0]
     conversations = {}
-    visible = {s["code"] for s in shops + extra}
     records = []
     for event in events:
         payload = event.payload
         if event.kind == "visit":
-            if payload["code"] not in visible and not (event.result.get("cover") or payload["code"] in cover_codes):
+            if payload["code"] not in visible and not (
+                    event.result.get("cover") or payload["code"] in cover_codes or payload["code"] in thread_codes):
                 continue
             supported = event.result["status"] == "Supported" and event.id not in under_review
             if payload["outcome"] in ("Owner", "Staff") and (supported or event.id in reviewed):
                 day = datetime.fromisoformat(payload["started"]).astimezone(IST).date().isoformat()
                 conversations[payload["code"]] = max(conversations.get(payload["code"], ""), day)
-        records.append(dict(id=event.id, data=payload, result=public_result(event.result), received=event.received))
+        changes = corrections.get((rep.code, event.id), {})
+        report_edits = [at for key, (_, at) in changes.items() if key in ("review", "blocker", "questions")]
+        records.append(dict(id=event.id, data=amended(payload, changes), result=public_result(event.result),
+                            received=event.received, report_amended_at=max(report_edits, default=""),
+                            survey_archived=(rep.code, event.id) in archives))
     ranked = prioritize(shops, today, conversations)
+    excluded_months = covered_month_codes(threads, rep.code)
     key = (rep.code, monday.isoformat())
     plan = db.get(Plan, key)
     if not plan:
@@ -176,7 +232,7 @@ def pack(week: date | None = None, rep: Rep = Depends(current_rep), db: Session 
             used.clear()
         reserved = {t["due"]: len(covered(threads, rep.code, t["due"]))
                     for t in threads if t["category"] == "Cover"}
-        plan = Plan(rep=rep.code, week=key[1], days=propose(ranked, monday, today, used, reserved))
+        plan = Plan(rep=rep.code, week=key[1], days=propose(ranked, monday, today, used, reserved, excluded_months=excluded_months))
         db.add(plan)
         try:
             db.commit()
@@ -184,13 +240,17 @@ def pack(week: date | None = None, rep: Rep = Depends(current_rep), db: Session 
             db.rollback()
             plan = db.get(Plan, key)
     allowed = {s["code"] for s in ranked if s["eligible"]}
-    days = {day: [code for code in codes if code in allowed] for day, codes in plan.days.items()}
+    days = {
+        day: [code for code in codes if code in allowed and code not in excluded_months.get(day[:7], set())]
+        for day, codes in plan.days.items()
+    }
+    scheduled = {code for codes in days.values() for code in codes}
     appointments = {}
     shifts = {}
     edits = list(db.scalars(select(Event).where(Event.rep == rep.code, Event.kind == "beat",
                   Event.payload["week"].as_string() == key[1]).order_by(Event.result["revision"].as_integer()))) if plan.revision else []
     if edits:
-        appointments = {k:v for k,v in edits[-1].payload.get("appointments",{}).items() if k in allowed}
+        appointments = {k:v for k,v in edits[-1].payload.get("appointments",{}).items() if k in scheduled}
         shifts = edits[-1].payload.get("shifts", {})
     for s in prioritize(extra, today, conversations):
         s.update(eligible=False, reason="Temporary cover")
@@ -203,11 +263,19 @@ def pack(week: date | None = None, rep: Rep = Depends(current_rep), db: Session 
         completed = {code: progress[row.day, code, row.id] for code in row.outlets + row.requested
                      if (row.day, code, row.id) in progress}
         cover_requests.append(request_view(row, slots, request_shops, directory, completed))
+    if not manager_issue and visible:
+        try:
+            with Session(office_engine()) as office:
+                corrections.update(visit_corrections(office, codes=visible))
+                archives.update(archived_surveys(office, codes=visible))
+        except (SQLAlchemyError, RuntimeError):
+            manager_issue = True
     return dict(rep=dict(code=rep.code, name=rep.name, territory=rep.territory),
                 threads=threads, managerIssue=manager_issue,
                 cover_requests=cover_requests,
                 today=today, week=monday, days=days, appointments=appointments, shifts=shifts, revision=plan.revision, shops=ranked, events=records,
-                reports=outlet_reports(db, visible, today, people), beat_history=list(beat_revisions(edits)),
+                reports=outlet_reports(db, visible, today, people, corrections, archives), beat_history=list(beat_revisions(edits)),
+                survey_archive_keys=[f"{actor}:{key}" for actor, key in sorted(archives)],
                 synced=datetime.now(IST), capacity=settings.stops_per_day)
 
 

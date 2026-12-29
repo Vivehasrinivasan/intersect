@@ -11,7 +11,7 @@ from ...shared.database import Rep, database
 from ..auth.routes import current_rep
 from ..visits.schema import Fix, StrictModel, Text
 from .cover import active_cover, cover_lock, cover_outlets, cover_threads
-from .store import CoverRequest, RepLocation, history, office_engine
+from .store import CoverRequest, RepLocation, history, office_engine, conversation_version
 
 router = APIRouter()
 
@@ -33,6 +33,11 @@ def coordination_db():
         raise HTTPException(503, "Temporary cover is unavailable. Try again later.")
     with Session(engine) as session:
         yield session
+
+
+@router.get("/conversation-version")
+def conversation_updates(rep: Rep = Depends(current_rep), office: Session = Depends(coordination_db)):
+    return {"version": conversation_version(office, rep.code)}
 
 
 @router.post("/cover-requests", status_code=201)

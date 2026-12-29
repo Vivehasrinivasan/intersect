@@ -79,21 +79,24 @@ def sequence(stops):
     return route
 
 
-def propose(shops, monday, today, used, reserved=None):
+def propose(shops, monday, today, used, reserved=None, excluded_months=None):
     pool = [s for s in shops if s["eligible"] and s["pin"] and s["code"] not in used]
     result = {}
     for offset in range(7):
         day = monday + timedelta(days=offset)
-        capacity = max(0, settings.stops_per_day - (reserved or {}).get(day.isoformat(), 0))
-        size = min(len(pool), capacity) if day >= today else 0
-        selected = pool[:size]
+        day_str = day.isoformat()
+        blocked = (excluded_months or {}).get(day_str[:7], set())
+        day_pool = [s for s in pool if s["code"] not in blocked]
+        capacity = max(0, settings.stops_per_day - (reserved or {}).get(day_str, 0))
+        size = min(len(day_pool), capacity) if day >= today else 0
+        selected = day_pool[:size]
         minimum = floor(settings.recovery_share * size + .5)
         missing = minimum - sum(s["recovery"] for s in selected)
-        recovery = sorted((s for s in pool[size:] if s["recovery"]), key=lambda s: -s["gap"])
+        recovery = sorted((s for s in day_pool[size:] if s["recovery"]), key=lambda s: -s["gap"])
         for extra in recovery[:max(0, missing)]:
             replace = next(s for s in reversed(selected) if not s["recovery"])
             selected.remove(replace)
             selected.append(extra)
-        result[day.isoformat()] = [s["code"] for s in sequence(selected)]
+        result[day_str] = [s["code"] for s in sequence(selected)]
         pool = [s for s in pool if s not in selected]
     return result

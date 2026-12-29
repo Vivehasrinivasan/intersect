@@ -9,10 +9,10 @@ def office_db():
         yield db
 
 
-def prepare():
-    if engine.url.database != "bdm":
+def prepare(field_engine=engine, manager_engine=None):
+    if field_engine.url.database != "bdm":
         raise RuntimeError("The field connection must use the bdm database")
-    Office.metadata.create_all(office_engine())
+    Office.metadata.create_all(manager_engine if manager_engine is not None else office_engine())
 
 
 if __name__ == "__main__":

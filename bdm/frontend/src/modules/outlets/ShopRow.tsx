@@ -19,6 +19,7 @@ export function ShopRow({
   time?: string
 }) {
   const { current, delta } = comparison(s)
+  const resultTone = entry && (['Owner','Staff'].includes(entry.data.outcome) ? 'green' : 'amber')
   return (
     <button className="shopRow" onClick={open}>
       {num ? (
@@ -35,9 +36,9 @@ export function ShopRow({
           {s.type}{s.territory&&` · ${s.territory}`}{s.cover&&coverDays(s)[0]&&` · ${displayDate(coverDays(s)[0])}`}
         </small>
       </span>
-      {entry ? <span className="badge green">{entry.data.outcome}</span> : <Reason s={s} />}
+      {entry ? <span className={'badge '+resultTone}>{entry.data.outcome}</span> : <Reason s={s} />}
       <span className="value">
-        {current ? current.units + ' units' : '—'}
+        {current ? current.units + ' units' : 'No billing row'}
         <small>
           {delta === null ? 'No comparison' : (delta > 0 ? '+' : '') + delta + ' vs prior'}
         </small>

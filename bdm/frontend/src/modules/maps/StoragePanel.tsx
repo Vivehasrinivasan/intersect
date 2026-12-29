@@ -77,7 +77,8 @@ export function StoragePanel({
             </strong>
             <small>{info.persisted ? 'Protected from automatic cleanup' : 'Standard browser storage'}</small>
             {info.quotaBytes > 0 && (
-              <div className="map-progress-track storage-bar"><i style={{ width: `${Math.max(1, usedPct)}%` }} /></div>
+              <div className="map-progress-track storage-bar" role="meter" aria-label="Device storage used"
+                aria-valuenow={usedPct} aria-valuemin={0} aria-valuemax={100}><i style={{ width: `${usedPct}%` }} /></div>
             )}
           </div>
           <div className="storage-rows">
@@ -100,8 +101,8 @@ export function StoragePanel({
                       {pack.kind === 'beat' ? 'Auto-clears next day' : 'Kept until deleted'} · {formatMapBytes(pack.totalBytes)}
                     </small>
                   </div>
-                  <button type="button" disabled={busy} onClick={() => void removeOne(pack.id, pack.packId)}>
-                    Delete
+                  <button type="button" aria-label={'Remove '+pack.label} disabled={busy} onClick={() => void removeOne(pack.id, pack.packId)}>
+                    Remove
                   </button>
                 </div>
               ))}

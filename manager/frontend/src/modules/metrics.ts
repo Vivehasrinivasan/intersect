@@ -30,6 +30,12 @@ export function metrics(d:Overview, team:Rep[], type:string, dateFilter=''){
   const history=scoped.filter(r=>closed(r.thread!))
   const actionable=open.filter(r=>r.thread!.action_for==='Manager')
   const waiting=open.filter(r=>r.thread!.action_for==='BDM')
+  const lastResponse=(r:Row)=>r.thread!.messages.findLast(m=>m.actor!=='Manager' &&
+    ['Reply','Correct','Resolve','Dispute','Reopen'].includes(m.change))
+  const responses=scoped.flatMap(row=>{
+    const message=lastResponse(row)
+    return message?[{...row,detail:message.note,responseAt:message.at}]:[]
+  }).sort((a,b)=>b.responseAt.localeCompare(a.responseAt))
   const row=(shop:Shop):Row=>({shop,cover:assignedCover.get(shop.code)})
   const gaps=shops.filter(missed).sort((a,b)=>b.current-a.current).map(shop=>({
     shop,label:'Missed biller',detail:money(shop.current)+' billed · No historical report'}))
@@ -65,7 +71,7 @@ export function metrics(d:Overview, team:Rep[], type:string, dateFilter=''){
     'Promises':actionable.filter(r=>['Promise','Task','Cover','Master'].includes(r.thread!.category)),
     'Overdue':actionable.filter(r=>r.thread!.due && r.thread!.due<d.today),
     'Trade':actionable.filter(r=>['Order','Collection'].includes(r.thread!.category)),
-    'Waiting on BDM':waiting,
+    'Waiting on BDM':waiting, 'BDM responses':responses,
     'Missed billers':gaps, 'Decline':risks,'Master data':master,'Closed':history
   }
   const coverage:Record<string,Row[]>={
@@ -96,6 +102,13 @@ export function metrics(d:Overview, team:Rep[], type:string, dateFilter=''){
     'Reconciled':payments.filter(r=>r.thread!.decision==='Reconcile'&&closed(r.thread!)),
     'Promised':payments.filter(r=>r.visit!.data.payment==='Promised'),
     'Disputed':payments.filter(r=>r.visit!.data.payment==='Disputed'||r.thread!.state==='Disputed')}
-  return {shops,queue,coverage,beats,visits,trade,team:routeTeam}
+  const repeatOutlets=new Set(all.filter(v=>v.survey_repeat).map(v=>v.data.code))
+  const repeatSurveys=d.visits.filter(v=>v.survey_repeat&&repeatOutlets.has(v.data.code)).map(visit=>({
+    shop:directory.get(visit.data.code)!,visit
+  }))
+  const archivedSurveys=all.filter(v=>v.survey_archived).map(visit=>({
+    shop:directory.get(visit.data.code)!,visit
+  }))
+  return {shops,queue,coverage,beats,visits,trade,repeatSurveys,archivedSurveys,team:routeTeam}
 }
 export type Metrics=ReturnType<typeof metrics>

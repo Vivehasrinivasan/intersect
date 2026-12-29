@@ -104,12 +104,41 @@ class Resolve(StrictModel):
     note: Text = Field(min_length=1)
 
 
+class ReportCorrection(StrictModel):
+    kind: Literal["report"]
+    review: Text = Field(min_length=1)
+    blocker: Text = Field(min_length=1)
+    review_previous: date | None = None
+    review_current: date | None = None
+    questions: list[SurveyAnswer] = Field(default_factory=list, max_length=5)
+
+    @model_validator(mode="after")
+    def comparison_dates(self):
+        if (self.review_previous is None) != (self.review_current is None) or (
+                self.review_previous and self.review_previous >= self.review_current):
+            raise ValueError("Choose both purchase dates in chronological order")
+        return self
+
+
+class OrderCorrection(StrictModel):
+    kind: Literal["order"]
+    order: Text = Field(min_length=1)
+    quantity: int = Field(gt=0, le=9999)
+
+
+class CollectionCorrection(StrictModel):
+    kind: Literal["collection"]
+    amount: int = Field(gt=0, le=999999999)
+    reference: Text = Field(min_length=1)
+
+
 class Reply(StrictModel):
     kind: Literal["reply"]
     thread: Text = Field(min_length=1)
-    revision: int = Field(ge=1)
-    change: Literal["Acknowledge", "Start", "Reply", "Correct", "Dispute", "Resolve", "Confirm", "Reopen"]
+    revision: int = Field(ge=0)
+    change: Literal["Acknowledge", "Start", "Reply", "Correct", "Dispute", "Resolve", "Confirm", "Reopen", "Request edit"]
     note: Text = Field(min_length=1)
+    correction: ReportCorrection | OrderCorrection | CollectionCorrection | None = Field(default=None, discriminator="kind")
 
 
 class VisitNote(StrictModel):

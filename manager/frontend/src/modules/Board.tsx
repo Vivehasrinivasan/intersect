@@ -20,8 +20,9 @@ export function Board({m,pick,territory}:{m:Metrics;pick:(key:string)=>void;terr
       </button>
       <div className="bars">
         {bars.map(r=><button key={r.code} onClick={()=>territory(r.code)}
+            aria-label={r.territory+', '+r.count+' of '+r.total+' billers without a visit log. Filter by '+r.name}
             title={r.name+' · '+r.count+' of '+r.total+' missed ('+Math.round(100*r.rate)+'%)'}>
-          <span>{r.territory}</span><div><i style={{width:100*r.count/max+'%'}}/></div>
+          <span>{r.territory}</span><div aria-hidden="true"><i style={{width:100*r.count/max+'%'}}/></div>
           <b>{r.count}</b>
         </button>)}
       </div>
@@ -51,10 +52,15 @@ export function Team({m,d,select}:{m:Metrics;d:Overview;select:(rep:string)=>voi
           {r.original===null?' · Baseline unavailable':''}</small>
       </button>
       {!!r.changes.length && <details><summary>Beat revisions ({r.changes.length})</summary>
-        <div className="report-table-wrap"><table className="report-table revision-table">
-          <thead><tr><th>Revision</th><th>Saved at</th><th>Reason</th><th>Previous stops</th><th>Revised stops</th></tr></thead>
-          <tbody>{r.changes.map((c,i)=><tr key={c.revision??i}><td>{c.revision??i+1}</td><td>{stamp(c.at)}</td>
-            <td>{c.reason}</td><td>{stops(c.before)}</td><td>{stops(c.stops)}</td></tr>)}</tbody>
+        <div className="report-table-wrap mobile-report" tabIndex={0} role="region" aria-label={'Beat revisions for '+r.name}>
+          <table className="report-table revision-table" role="table">
+          <thead role="rowgroup"><tr role="row"><th scope="col">Revision</th><th scope="col">Saved at</th><th scope="col">Reason</th><th scope="col">Previous stops</th><th scope="col">Revised stops</th></tr></thead>
+          <tbody role="rowgroup">{r.changes.map((c,i)=><tr role="row" key={c.revision??i}>
+            <td role="cell" data-label="Revision">{c.revision??i+1}</td><td role="cell" data-label="Saved at">{stamp(c.at)}</td>
+            <td role="cell" className="mobile-cell-report" data-label="Reason">{c.reason}</td>
+            <td role="cell" className="mobile-cell-report" data-label="Previous stops">{stops(c.before)}</td>
+            <td role="cell" className="mobile-cell-report" data-label="Revised stops">{stops(c.stops)}</td>
+          </tr>)}</tbody>
         </table></div></details>}
     </div>)}</div>
   </section>

@@ -14,6 +14,7 @@ env = {**dotenv_values(ROOT / ".env"), **os.environ}
 NAME = env.get("MANAGER_NAME") or "Regional Manager"
 SECRET = env.get("MANAGER_SESSION_SECRET") or ""
 PASSWORD = env.get("MANAGER_PASSWORD_HASH") or ""
+PASSWORDLESS = (env.get("ALLOW_PASSWORDLESS_LOGIN") or env.get("ALLOW_DROPDOWN_LOGIN") or "").strip().lower() in ("1", "true", "yes", "on")
 manager_uri = env.get("DATABASE_URL") or ""
 field_uri = env.get("BDM_DATABASE_URL") or dotenv_values(FIELD / ".env").get("DATABASE_URL")
 if not manager_uri or not field_uri:
