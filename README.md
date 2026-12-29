@@ -4,6 +4,8 @@ Intersect helps a Tamil Nadu iPhone distributor decide which stores need attenti
 
 Taking over the project? Start with the [engineering handoff](docs/handoff/README.md), [knowledge graph](docs/handoff/KNOWLEDGE_GRAPH.md) and [delivery plan](docs/handoff/PLAN.md).
 
+See [How I used AI to build Intersect](AI-USAGE.md) for the tools used and the mistakes caught during testing.
+
 ## The original problem
 
 The distributor had roughly 800 retail outlets on its books, around 290 buying in a typical month, and 12 reps covering their own territories. At each counter, a rep needs to review the shop's purchases, find out what's holding it back, agree on support, discuss collection and capture the next order. The checklist changes with the outlet type and stays at five prompts or fewer.
