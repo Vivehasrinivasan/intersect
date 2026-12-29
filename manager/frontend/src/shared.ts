@@ -75,14 +75,24 @@ export const issues = (s:Shop)=>[
 export const stale = (r:Rep, d:Overview)=>!r.sync || Date.parse(d.synced)-Date.parse(r.sync)>15*60000
 
 export async function api<T>(path:string, body?:unknown):Promise<T>{
-  const res=await fetch('/api/'+path,{method:body?'POST':'GET',cache:'no-store',
+  const read=body===undefined
+  const signal=AbortSignal.timeout(path==='overview'||path.startsWith('overview?')?45000:25000)
+  const request=()=>fetch('/api/'+path,{method:read?'GET':'POST',cache:'no-store',
     headers:{'Content-Type':'application/json','X-Beatline':'1'},
-    signal:AbortSignal.timeout(path==='overview'||path.startsWith('overview?')?45000:25000),
-    body:body?JSON.stringify(body):undefined})
-  if(!res.ok){
-    if(res.status===401 && path!=='login') location.replace('/')
-    const data=await res.json().catch(()=>({}))
-    throw Error(Array.isArray(data.detail)?data.detail[0].msg:data.detail||'Server unavailable')
+    signal,body:read?undefined:JSON.stringify(body)})
+  let res=await request()
+  let data=await res.json().catch(()=>null)
+  if(read&&[502,503,504].includes(res.status)&&data?.code!=='SETUP_REQUIRED'){
+    await new Promise(resolve=>setTimeout(resolve,650))
+    res=await request()
+    data=await res.json().catch(()=>null)
   }
-  return res.json()
+  signal.throwIfAborted()
+  if(res.ok&&data!==null)return data as T
+  if(res.status===401&&data?.detail==='Sign in as manager'&&path!=='login')location.replace('/')
+  const detail=data?.detail
+  const message=Array.isArray(detail)?detail[0]?.msg:typeof detail==='string'?detail:undefined
+  throw Error(message||(res.ok||(!data&&[401,403,404].includes(res.status))
+    ?'The Manager app could not reach its server. Try again or contact your administrator.'
+    :'The Manager server could not complete the request. Try again shortly.'))
 }

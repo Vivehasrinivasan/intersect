@@ -1,7 +1,12 @@
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from uuid import uuid4
 
+from sqlalchemy.orm import Session
+
 from conftest import visit
+from src.modules.coordination import routes as coordination
+from src.modules.coordination.store import Pulse
+from src.shared.config import IST
 
 
 def sign_in(client, code):
@@ -83,7 +88,11 @@ def test_multi_outlet_cover_transfer_and_late_visit(pair):
     assert [m["change"] for m in transferred["messages"]] == ["Assign cover", "Transfer cover"]
 
     sign_in(field, "BDM002")
-    result = field.get("/api/field-pack").json()["cover_requests"][0]
+    with Session(coordination.office_engine()) as office, office.begin():
+        office.get(Pulse, "BDM002").at = (datetime.now(IST) - timedelta(minutes=2)).isoformat()
+    response = field.get("/api/field-pack")
+    assert response.is_success
+    result = response.json()["cover_requests"][0]
     assert result["state"] == "Approved"
     shops = {s["code"]: s for s in result["shops"]}
     assert shops[a]["completed"]["code"] == "BDM003"

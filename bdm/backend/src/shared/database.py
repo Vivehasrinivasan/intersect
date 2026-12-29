@@ -6,17 +6,18 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, Session
 from sqlalchemy.pool import NullPool
 
 from .config import settings
+from .startup import ConfigurationError
 
 
 def postgres_engine(uri=None, expected=None, *, pooled=False):
     try:
         url = make_url(settings.database_url.get_secret_value() if uri is None else uri)
     except (ArgumentError, ValueError, TypeError):
-        raise RuntimeError("Set DATABASE_URL to the PostgreSQL connection URI") from None
+        raise ConfigurationError("Set the database environment variable to a PostgreSQL connection URI.") from None
     if url.drivername not in ("postgres", "postgresql", "postgresql+psycopg") or not url.host:
-        raise RuntimeError("DATABASE_URL must identify a PostgreSQL server")
+        raise ConfigurationError("The database environment variable must identify a PostgreSQL server.")
     if expected and url.database != expected:
-        raise RuntimeError(f"Use the PostgreSQL database named {expected}")
+        raise ConfigurationError(f"Use the PostgreSQL database named {expected}.")
     query = dict(url.query)
     query.setdefault("connect_timeout", "10")
     query["sslmode"] = "verify-full"

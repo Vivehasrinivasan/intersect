@@ -19,22 +19,32 @@ class ApiError extends Error {
   }
 }
 async function api<T>(path: string, payload?: unknown, cancel?:AbortSignal): Promise<T> {
-  const timeout=AbortSignal.timeout(path.startsWith('field-pack')?30000:12000)
-  const response = await fetch('/api/' + path, {
-    method: payload ? 'POST' : 'GET',
+  const read = payload === undefined
+  const workspaceRequest = path === 'accounts' || path === 'login' || path.startsWith('field-pack')
+  const timeout = AbortSignal.timeout(workspaceRequest ? 30000 : 12000)
+  const signal = cancel ? AbortSignal.any([cancel,timeout]) : timeout
+  const request = () => fetch('/api/' + path, {
+    method: read ? 'GET' : 'POST',
     cache: 'no-store',
-    signal: cancel?AbortSignal.any([cancel,timeout]):timeout,
+    signal,
     headers: { 'Content-Type': 'application/json', 'X-Beatline': '1' },
-    body: payload ? JSON.stringify(payload) : undefined,
+    body: read ? undefined : JSON.stringify(payload),
   })
-  if (!response.ok) {
-    const { detail } = await response.json().catch(() => ({}))
-    throw new ApiError(
-      response.status,
-      Array.isArray(detail) ? detail[0].msg : detail || 'Server unavailable',
-    )
+  let response = await request()
+  let result = await response.json().catch(() => null)
+  if (read && [502,503,504].includes(response.status) && result?.code !== 'SETUP_REQUIRED') {
+    await new Promise(resolve => setTimeout(resolve, 650))
+    response = await request()
+    result = await response.json().catch(() => null)
   }
-  return response.json()
+  signal.throwIfAborted()
+  if (response.ok && result !== null) return result as T
+  const detail = result?.detail
+  const message = Array.isArray(detail) ? detail[0]?.msg : typeof detail === 'string' ? detail : undefined
+  const unavailable = response.ok || (!result && [401,403,404].includes(response.status))
+  throw new ApiError(unavailable ? 502 : response.status, message ||
+    (unavailable ? 'The field app could not reach its server. Try again or contact your administrator.'
+      : 'The field server could not complete the request. Try again shortly.'))
 }
 
 export async function loginOptions() {
@@ -373,6 +383,7 @@ export function useField() {
       conversationVersion.current = undefined
       week.current = ''
       setPack(undefined)
+      setLogin(false)
       setRejected(undefined)
     } finally {
       changingAccount.current = false

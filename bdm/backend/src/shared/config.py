@@ -5,6 +5,8 @@ from zoneinfo import ZoneInfo
 from pydantic import Field, PrivateAttr, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from .startup import ConfigurationError
+
 ROOT = Path(__file__).resolve().parents[2]
 IST = ZoneInfo("Asia/Kolkata")
 
@@ -27,4 +29,4 @@ class Settings(BaseSettings):
 
 settings = Settings(_env_file=None) if os.getenv("BEATLINE_OFFICE") else Settings()
 if len(set(settings.shop_cards.values())) != len(settings.shop_cards) or "" in settings.shop_cards.values():
-    raise RuntimeError("Each registered counter must have a distinct card")
+    raise ConfigurationError("Each registered counter in SHOP_CARDS must have a distinct card.")

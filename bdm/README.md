@@ -38,3 +38,5 @@ From frontend with Node 22.22 or compatible, run `npm ci`, then `npm run dev` fo
 ### Vercel handoff
 
 Set the Vercel root to bdm. The Services configuration routes /api requests to FastAPI and the remaining paths to Vite. Supply the private settings above in the project environment, including a PostgreSQL URL. Keep the CSVs outside the deployed root. Prepare the database before first use. Use separate credentials and databases for previews, rate-limit login attempts at the platform firewall and test the HTTPS sign-in, cross-account isolation and offline walkthrough before sharing.
+
+After deployment, `/api/health` checks that FastAPI can start. If it returns `SETUP_REQUIRED`, check the affected deployment's Vercel environment settings and runtime logs. `DATABASE_URL` must lead to the imported BDM database, `MANAGER_DATABASE_URL` to the Manager database, and `SESSION_SECRET` and `PASSWORD_HASHES` must be set for hosted sign-in. Redeploy the affected environment after changing its variables. Then sign in and open the beat and Temporary cover to verify database access.

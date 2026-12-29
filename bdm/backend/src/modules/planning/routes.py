@@ -150,6 +150,10 @@ def pack(week: date | None = None, rep: Rep = Depends(current_rep), db: Session 
                 threads = history(office, rep.code)
                 requests = list(office.scalars(select(CoverRequest).where(CoverRequest.owner == rep.code)
                                               .order_by(CoverRequest.created.desc())))
+                # The heartbeat can commit or roll back this session. Keep the
+                # loaded request rows usable when assembling the response below.
+                for request in requests:
+                    office.expunge(request)
             except SQLAlchemyError as error:
                 threads = []
                 manager_issue = True

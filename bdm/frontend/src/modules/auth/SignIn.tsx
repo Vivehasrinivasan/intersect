@@ -13,8 +13,10 @@ export function SignIn({ field }: { field: Field }) {
     setError('')
     try {
       setOptions(await loginOptions())
-    } catch {
-      setError('Could not load BDM accounts. Try again.')
+    } catch (err) {
+      setError(err instanceof DOMException && err.name === 'TimeoutError'
+        ? 'Sign-in is taking longer than expected. Try again.'
+        : err instanceof Error ? err.message : 'Could not load BDM accounts. Try again.')
     } finally {
       setLoading(false)
     }
@@ -31,7 +33,9 @@ export function SignIn({ field }: { field: Field }) {
       await field.authenticate(code, password)
       return true
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not open the account.')
+      setError(err instanceof DOMException && err.name === 'TimeoutError'
+        ? 'Sign-in is taking longer than expected. Try again.'
+        : err instanceof Error ? err.message : 'Could not open the account.')
       return false
     } finally {
       setSubmitting(false)

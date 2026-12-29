@@ -43,13 +43,16 @@ async function main(){
       window.fetch=async (...args)=>{
         if(String(args[0]).startsWith('/api/overview')){
           window.overviewRequests++;
-          if(window.overviewRequests===1)await new Promise(resolve=>setTimeout(resolve,5500));
+          if(window.overviewRequests===1){
+            await new Promise(resolve=>setTimeout(resolve,5500));
+            return new Response('<html>Function unavailable</html>',{status:503});
+          }
         }
         return original(...args);
       };
     })()`)
     await click('.primary');await wait('Field inbox')
-    if(await ev('window.overviewRequests')!==1)throw Error('Background refresh replaced the initial Manager load')
+    if(await ev('window.overviewRequests')!==2)throw Error('Initial Manager load failed to recover with a single retry')
     await snap('wide');await size(390,844);await snap('mobile')
     console.log('width',await ev('document.body.scrollWidth'))
     await size(1360,900)
@@ -64,8 +67,19 @@ async function main(){
     await click('dialog button[aria-label=Close]')
     await click('.logout');await wait('Open as')
     await goto(8198);await wait('Karur')
+    await ev(`(()=>{
+      const original=window.fetch;
+      window.fieldPackRequests=0;
+      window.fetch=(...args)=>{
+        if(String(args[0]).startsWith('/api/field-pack')&&++window.fieldPackRequests===1){
+          return Promise.resolve(new Response('<html>Function unavailable</html>',{status:503}));
+        }
+        return original(...args);
+      };
+    })()`)
     await ev("let inp=document.querySelector('select');inp.value='BDM003';inp.dispatchEvent(new Event('change',{bubbles:true}))")
     await wait('Open follow-ups')
+    if(await ev('window.fieldPackRequests')!==2)throw Error('Initial BDM load failed to recover with a single retry')
     if(!await ev("document.querySelector('.calls .call')?.textContent.includes('Call and confirm owner availability')"))throw Error('Synced manager task missing from the beat preview')
     await click('.calls .call');await wait('Send response')
     await click('dialog button[aria-label=Close]')

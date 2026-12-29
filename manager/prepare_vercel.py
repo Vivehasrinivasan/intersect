@@ -18,7 +18,7 @@ def stage():
         copy2(ROOT / name, target / name)
     for folder in ("frontend/public", "frontend/src", "backend/office"):
         copytree(ROOT / folder, target / folder, ignore=ignore_patterns("__pycache__", ".env*", "*.csv", "*.db*"))
-    for file in ("shared/config.py", "shared/database.py", "modules/coordination/store.py",
+    for file in ("shared/config.py", "shared/database.py", "shared/startup.py", "modules/coordination/store.py",
                  "modules/coordination/cover.py", "modules/planning/service.py", "modules/planning/routes.py",
                  "modules/auth/password.py", "modules/auth/routes.py", "modules/visits/schema.py",
                  "modules/visits/location.py"):

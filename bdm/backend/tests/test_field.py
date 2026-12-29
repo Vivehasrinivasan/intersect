@@ -17,6 +17,7 @@ from src.modules.planning.service import calendar, sequence
 from src.modules.auth.password import encode
 from src.modules.coordination import store
 from src.modules.planning import routes as planning
+from src.shared.startup import ConfigurationError, hosted_app
 
 TEST_PASSWORD = "local test credential"
 
@@ -132,6 +133,19 @@ def test_validation(client):
 def test_small_routes_and_dates():
     assert sequence([]) == []
     assert calendar("2027-01")[0] == "2026-08"
+
+
+def test_hosted_startup_exposes_safe_status_without_database():
+    def missing_settings():
+        raise ConfigurationError("Set the test deployment variable.")
+
+    with TestClient(hosted_app(missing_settings, "bdm")) as unavailable:
+        for response in (unavailable.get("/api/health"), unavailable.post("/api/login", json={})):
+            assert response.status_code == 503 and response.json()["code"] == "SETUP_REQUIRED"
+            assert "test deployment variable" not in response.text
+            assert response.headers["Cache-Control"] == "private, no-store"
+    with TestClient(app) as ready:
+        assert ready.get("/api/health").json() == {"service": "bdm", "status": "ready"}
 
 
 def test_manager_connection_uses_sibling_env_when_unset(local_manager_config, monkeypatch):

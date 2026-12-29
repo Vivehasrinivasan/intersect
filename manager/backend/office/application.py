@@ -14,6 +14,7 @@ from .actions.routes import router as actions
 from .actions.cover_routes import router as cover
 from .visits.evidence import router as evidence
 from src.modules.auth.password import matches
+from src.shared.startup import ConfigurationError, add_health, configuration_unavailable, database_unavailable
 
 
 class Credentials(BaseModel):
@@ -28,7 +29,7 @@ def authenticated(request: Request):
 def create_app(*, local=False):
     passwordless = local or config.PASSWORDLESS
     if not local and (len(config.SECRET) < 32 or (not passwordless and not config.PASSWORD)):
-        raise RuntimeError("Configure MANAGER_SESSION_SECRET and MANAGER_PASSWORD_HASH")
+        raise ConfigurationError("Configure MANAGER_SESSION_SECRET and MANAGER_PASSWORD_HASH.")
     app = FastAPI(title="Intersect Manager", docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(GZipMiddleware, minimum_size=1024)
     app.add_middleware(SessionMiddleware, secret_key=token_urlsafe(48) if local else config.SECRET,
@@ -52,9 +53,9 @@ def create_app(*, local=False):
             response.headers["Cache-Control"] = "no-cache"
         return response
 
-    @app.exception_handler(SQLAlchemyError)
-    async def unavailable(request, exc):
-        return JSONResponse({"detail": "Check both database connections and manager setup."}, 503)
+    app.add_exception_handler(SQLAlchemyError, database_unavailable)
+    app.add_exception_handler(ConfigurationError, configuration_unavailable)
+    add_health(app, "manager")
 
     @app.get("/api/account")
     def account(request: Request):

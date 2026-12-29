@@ -3,7 +3,7 @@ from pathlib import Path
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import SQLAlchemyError
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -15,13 +15,14 @@ from .modules.visits.middleware import register_shop_code_middleware
 from .modules.coordination import routes as coordination
 from .modules.maps import routes as maps
 from .shared.config import settings
+from .shared.startup import ConfigurationError, add_health, configuration_unavailable, database_unavailable
 
 
 def create_app(*, local_accounts=False):
     dropdown_login = local_accounts or settings.allow_dropdown_login
     signing_key = settings.session_secret.get_secret_value()
     if len(signing_key) < 32 or (not dropdown_login and not settings.password_hashes):
-        raise RuntimeError("Set SESSION_SECRET and PASSWORD_HASHES for hosted sign-in.")
+        raise ConfigurationError("Set SESSION_SECRET and PASSWORD_HASHES for hosted sign-in.")
 
     app = FastAPI(title="Intersect", docs_url=None, redoc_url=None)
     app.state.local_accounts = local_accounts
@@ -34,9 +35,9 @@ def create_app(*, local_accounts=False):
     if local_accounts:
         app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 
-    @app.exception_handler(OperationalError)
-    async def database_unavailable(request, exc):
-        return JSONResponse({"detail": "Database unavailable. Try again shortly."}, 503)
+    app.add_exception_handler(SQLAlchemyError, database_unavailable)
+    app.add_exception_handler(ConfigurationError, configuration_unavailable)
+    add_health(app, "bdm")
 
     @app.middleware("http")
     async def protect_api(request: Request, call_next):
