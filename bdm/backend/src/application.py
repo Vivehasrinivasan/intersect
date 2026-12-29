@@ -4,12 +4,16 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.exc import OperationalError
+from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .modules.auth import routes as auth
 from .modules.planning import routes as planning
 from .modules.visits import routes as visits
+from .modules.visits.middleware import register_shop_code_middleware
+from .modules.coordination import routes as coordination
+from .modules.maps import routes as maps
 from .shared.config import settings
 
 
@@ -20,6 +24,7 @@ def create_app(*, local_accounts=False):
 
     app = FastAPI(title="Intersect", docs_url=None, redoc_url=None)
     app.state.local_accounts = local_accounts
+    app.add_middleware(GZipMiddleware, minimum_size=1024)
     app.add_middleware(SessionMiddleware, secret_key="local:" + signing_key if local_accounts else signing_key,
                        max_age=43200,
                        session_cookie="beatline_local" if local_accounts else "session",
@@ -34,7 +39,10 @@ def create_app(*, local_accounts=False):
     @app.middleware("http")
     async def protect_api(request: Request, call_next):
         if not request.url.path.startswith("/api/"):
-            return await call_next(request)
+            response = await call_next(request)
+            if request.url.path in ("/sw.js", "/index.html", "/"):
+                response.headers["Cache-Control"] = "no-cache"
+            return response
         if local_accounts and (not request.client or request.client.host != "127.0.0.1"):
             return JSONResponse({"detail": "Open Intersect on this laptop."}, 403)
         if request.method != "GET" and request.headers.get("X-Beatline") != "1":
@@ -44,9 +52,13 @@ def create_app(*, local_accounts=False):
         response.headers["X-Content-Type-Options"] = "nosniff"
         return response
 
+    register_shop_code_middleware(app)
+
     app.include_router(auth.router, prefix="/api")
     app.include_router(visits.router, prefix="/api")
     app.include_router(planning.router, prefix="/api")
+    app.include_router(coordination.router, prefix="/api")
+    app.include_router(maps.router, prefix="/api")
     dist = Path(__file__).resolve().parents[2] / "frontend/dist"
     if dist.is_dir():
         app.mount("/", StaticFiles(directory=dist, html=True))

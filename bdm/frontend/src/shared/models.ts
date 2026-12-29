@@ -7,6 +7,11 @@ export interface Shop {
   code: string
   name: string
   owner: string
+  territory?: string
+  cover?: boolean
+  cover_day?: string
+  cover_days?: string[]
+  primary_name?: string
   phone: string
   type: string
   status: string
@@ -42,7 +47,10 @@ export interface Visit {
   card: string
   exception: string
   review: string
+  review_previous?: string | null
+  review_current?: string | null
   blocker: string
+  questions?: SurveyAnswer[]
   action: string
   assignee: string
   due: string | null
@@ -86,18 +94,36 @@ export interface Thread {
   due: string
   state: string
   decision: string
-  messages: {actor: string; change: string; note: string; at: string}[]
+  action_for?: 'BDM' | 'Manager' | null
+  outlet_name?: string
+  outlet_territory?: string
+  rep_name?: string
+  rep_territory?: string
+  owner_name?: string
+  owner_territory?: string
+  completed_by?: string
+  messages: {actor: string; actor_name?: string; change: string; note: string; at: string}[]
 }
 export type Reply = { kind: 'reply'; thread: string; revision: number; change: string; note: string }
-export type Change = Beat | Visit | Resolution | Reply
+export type SurveyAnswer = { question: string; answer: string }
+export type VisitNote = { kind: 'visit_note'; visit: string; review: string; blocker: string; questions: SurveyAnswer[] }
+export type Change = Beat | Visit | Resolution | Reply | VisitNote
+export type CoverOutlet = {code:string; name:string; territory:string; type:string; contact:string;
+  assigned:Profile|null; completed:Profile|null; removed:boolean}
+export type CoverRequest = {id:string; day:string; reason:string; created:string;
+  state:'Pending'|'Approved'|'Declined'|'Cancelled'; revision:number; note:string; shops:CoverOutlet[];legacy_visit:string}
+export const coverDays = (s:Shop) => s.cover_days ?? (s.cover_day ? [s.cover_day] : [])
 export interface Entry {
   id: string
   data: Change
-  result: { status: string; proximity?: string; card?: string }
+  result: { status: string; proximity?: string; card?: string; cover?: boolean; cover_request?: string; cancelled?: boolean; cancel_reason?: string }
 }
 export type VisitEntry = Entry & { data: Visit }
 export interface Pack {
+  reports?: OutletReportEntry[]
+  beat_history?: {revision:number; at:string; reason:string; before:Record<string,string[]>|null; days:Record<string,string[]>}[]
   threads?: Thread[]
+  cover_requests?: CoverRequest[]
   managerIssue?: boolean
   shifts: Beat['shifts']
   rep: Profile
@@ -111,6 +137,8 @@ export interface Pack {
   events: Entry[]
   synced: string
 }
+export type OutletReportEntry = {id:string; rep:string; visitor:string; territory:string; status:string; cover:boolean;
+  data:Omit<Visit,'fix'|'card'>}
 
 export const localDay = (iso: string) =>
   new Date(new Date(iso).getTime() + 19800000).toISOString().slice(0, 10)
@@ -131,14 +159,22 @@ export function comparison(shop: Shop) {
 export const directions = (s: Shop) =>
   'https://www.google.com/maps/dir/?api=1&destination=' + s.pin?.join(',')
 export function visits(pack: Pack) {
-  return pack.events.filter((e): e is VisitEntry => e.data.kind === 'visit')
+  const notes = new Map<string, VisitNote>()
+  for (const entry of pack.events) {
+    if (entry.data.kind === 'visit_note' && !notes.has(entry.data.visit)) notes.set(entry.data.visit, entry.data)
+  }
+  return pack.events.filter((e): e is VisitEntry => e.data.kind === 'visit').map(entry => {
+    const note = notes.get(entry.id)
+    return note ? {...entry, data: {...entry.data, review: note.review, blocker: note.blocker, questions: note.questions}} : entry
+  })
 }
 export function tasks(pack: Pack) {
   const resolved = new Set(
     pack.events.flatMap((e) => (e.data.kind === 'resolve' ? [e.data.visit] : [])),
   )
   return visits(pack)
-    .filter((e) => e.data.action && !resolved.has(e.id) &&
+    .filter((e) => e.data.action && e.data.assignee === 'BDM' && !resolved.has(e.id) &&
+      !e.result.cancelled && e.result.status !== 'Auto-cancelled' &&
       !pack.threads?.some(t => t.category === 'Promise' && t.visit === e.id))
     .sort((a, b) => (a.data.due || '').localeCompare(b.data.due || ''))
 }

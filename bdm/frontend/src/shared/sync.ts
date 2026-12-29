@@ -1,6 +1,6 @@
 import { openDB } from 'idb'
 import { useEffect, useRef, useState } from 'react'
-import type { Change, Pack, Profile, Visit } from './models'
+import { coverDays, localDay, type Change, type Pack, type Profile, type Visit } from './models'
 
 // Leave the previous demo store isolated so an old draft cannot reach this database.
 const db = openDB('beatline-postgres', 1, {
@@ -18,11 +18,12 @@ class ApiError extends Error {
     super(message)
   }
 }
-async function api<T>(path: string, payload?: unknown): Promise<T> {
+async function api<T>(path: string, payload?: unknown, cancel?:AbortSignal): Promise<T> {
+  const timeout=AbortSignal.timeout(12000)
   const response = await fetch('/api/' + path, {
     method: payload ? 'POST' : 'GET',
     cache: 'no-store',
-    signal: AbortSignal.timeout(12000),
+    signal: cancel?AbortSignal.any([cancel,timeout]):timeout,
     headers: { 'Content-Type': 'application/json', 'X-Beatline': '1' },
     body: payload ? JSON.stringify(payload) : undefined,
   })
@@ -41,8 +42,26 @@ export async function loginOptions() {
   return response.accounts
 }
 
+export function sendCoverRequest(payload:{id:string;day:string;outlets:string[];reason:string}) {
+  return api('cover-requests', payload)
+}
+
+export async function shareCoverLocation(actor:string, cancel:AbortSignal) {
+  if (!navigator.geolocation) throw Error('Location is unavailable on this browser.')
+  const position = await new Promise<GeolocationPosition>((resolve,reject)=>{
+    navigator.geolocation.getCurrentPosition(resolve,err=>reject(Error(err.code===1
+      ?'Location was not shared. Your data is already synced.'
+      :'Could not read a location. Your data is already synced.')),
+    {enableHighAccuracy:false, timeout:8000, maximumAge:0})
+  })
+  cancel.throwIfAborted()
+  await api('cover-location',{actor,lat:position.coords.latitude,lng:position.coords.longitude,
+    accuracy:position.coords.accuracy,captured:new Date(position.timestamp).toISOString()},cancel)
+}
+
 function preview(pack: Pack, queue: Pending[]) {
-  const copy = { ...pack, events: [...pack.events] }
+  const today = localDay(new Date().toISOString())
+  const copy = { ...pack, today, events: [...pack.events] }
   for (const op of queue) {
     if (op.actor !== pack.rep.code) continue
     const data = op.data
@@ -67,6 +86,12 @@ export function useField() {
   const [error, setError] = useState('')
   const [loginRequired, setLogin] = useState(false)
   const [rejected, setRejected] = useState<Pending>()
+  const [online, setOnline] = useState(() => navigator.onLine)
+  const [sessionExpired, setSessionExpired] = useState(false)
+  const [storageInfo, setStorageInfo] = useState<{ usage: number; quota: number; persisted: boolean } | null>(null)
+  const [deviceSaved, setDeviceSaved] = useState(true)
+  const [draftSaveFailed, setDraftSaveFailed] = useState(false)
+  const draftWrite = useRef(0)
   const syncing = useRef(false)
   const week = useRef('')
   const actor = useRef('')
@@ -74,27 +99,53 @@ export function useField() {
   const repeat = useRef(false)
   const changingAccount = useRef(false)
 
+  async function refreshStorage() {
+    if (!navigator.storage?.estimate) return
+    try {
+      const [{ usage = 0, quota = 0 }, persisted] = await Promise.all([
+        navigator.storage.estimate(),
+        navigator.storage.persisted?.() ?? Promise.resolve(false),
+      ])
+      if (alive.current) setStorageInfo({ usage, quota, persisted })
+    } catch { /* Non-fatal diagnostic info. */ }
+  }
   async function display() {
     const store = await db
-    const snapshot: Pack | undefined = await store.get('local', 'pack')
+    const version = draftWrite.current
+    const tx = store.transaction(['local','queue'], 'readwrite', {durability:'strict'})
+    const local = tx.objectStore('local')
+    const snapshot: Pack | undefined = await local.get('pack')
     if (!snapshot) return
     actor.current = snapshot.rep.code
-    const tx = store.transaction('local', 'readwrite')
-    const legacy = await tx.store.get('draft')
+    const legacy = await local.get('draft')
     const draftKey = 'draft:' + snapshot.rep.code
-    if (legacy) {
-      await tx.store.put(legacy, draftKey)
-      await tx.store.delete('draft')
+    if (legacy && !(await local.get(draftKey))) {
+      await local.put(legacy, draftKey)
+      await local.delete('draft')
     }
-    setDraft(await tx.store.get(draftKey))
+    const savedDraft = await local.get(draftKey)
+    const today = localDay(new Date().toISOString())
+    const validShops = snapshot.shops.filter(s => !s.cover || coverDays(s).some(day=>day>=today))
+    if(validShops.length !== snapshot.shops.length) {
+      const visible = new Set(validShops.map(shop=>shop.code))
+      snapshot.shops = validShops
+      snapshot.reports = snapshot.reports?.filter(report=>visible.has(report.data.code))
+      await local.put(snapshot,'pack')
+    }
+    const queue: Pending[] = await tx.objectStore('queue').getAll()
     await tx.done
-    const queue: Pending[] = await store.getAll('queue')
+    if (version === draftWrite.current) setDraft(savedDraft)
+    if (!week.current) week.current = snapshot.week
     setPending(queue.filter((op) => op.actor === snapshot.rep.code).length)
-    if (Date.now() - Date.parse(snapshot.synced) > 43200000) {
+    const expired = Date.now() - Date.parse(snapshot.synced) > 43200000
+    setSessionExpired(expired)
+    if (expired && navigator.onLine) {
       setLogin(true)
       return
     }
     setPack(preview(snapshot, queue))
+    void navigator.storage?.persist?.().catch(() => false)
+    void refreshStorage()
   }
   async function sync(target?: string) {
     if (changingAccount.current) return
@@ -133,28 +184,35 @@ export function useField() {
         throw new Error('Sign in with the original account to recover this workspace.')
       }
       week.current = fresh.week
-      const tx = store.transaction(['local', 'queue'], 'readwrite')
+      const tx = store.transaction(['local', 'queue'], 'readwrite', {durability:'strict'})
       await tx.objectStore('local').put(fresh, 'pack')
       for (const key of accepted) await tx.objectStore('queue').delete(key)
       await tx.done
       setLogin(false)
+      setOnline(true)
+      setSessionExpired(false)
       if (!active) {
         setRejected(undefined)
         setError('')
       }
       await display()
+      return !active
     } catch (err) {
       if (actor.current) await display()
       if (err instanceof ApiError && err.status === 401) setLogin(true)
       else if (err instanceof ApiError && err.status < 500) {
+        setOnline(true)
         setRejected(active)
         setError(err.message)
-      } else
+      } else {
+        const offlineError = err instanceof TypeError || (err instanceof DOMException && err.name === 'TimeoutError')
+        if (offlineError) setOnline(false)
         setError(
-          err instanceof TypeError || (err instanceof DOMException && err.name === 'TimeoutError')
+          offlineError
             ? 'Offline · Changes stay on this device until sync.'
             : String(err),
         )
+      }
     } finally {
       syncing.current = false
       setBusy(false)
@@ -170,38 +228,72 @@ export function useField() {
       .then(() => sync())
       .catch((e) => setError(String(e)))
     const refresh = () => {
+      setOnline(navigator.onLine)
       if (alive.current && !document.hidden) void sync()
     }
+    const handleOffline = () => {
+      setOnline(false)
+      setError('Offline · Changes stay on this device until sync.')
+    }
     window.addEventListener('online', refresh)
+    window.addEventListener('offline', handleOffline)
     window.addEventListener('focus', refresh)
+    document.addEventListener('visibilitychange', refresh)
     const timer = setInterval(refresh, 30000)
     return () => {
       alive.current = false
       clearInterval(timer)
       window.removeEventListener('online', refresh)
+      window.removeEventListener('offline', handleOffline)
       window.removeEventListener('focus', refresh)
+      document.removeEventListener('visibilitychange', refresh)
     }
   }, [])
 
+  useEffect(() => {
+    if (!draft || deviceSaved) return
+    const waitForSave = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', waitForSave)
+    return () => window.removeEventListener('beforeunload', waitForSave)
+  }, [draft, deviceSaved])
+
   async function saveDraft(next?: Visit) {
+    const version = ++draftWrite.current
+    const key = 'draft:' + actor.current
     setDraft(next)
+    setDeviceSaved(false)
+    setDraftSaveFailed(false)
     try {
       const storage = await db
-      const key = 'draft:' + actor.current
-      if (next) await storage.put('local', next, key)
-      else await storage.delete('local', key)
+      const tx = storage.transaction('local','readwrite',{durability:'strict'})
+      if (next) await tx.store.put(next, key)
+      else await tx.store.delete(key)
+      await tx.done
+      if (draftWrite.current === version) setDeviceSaved(true)
     } catch {
+      if (draftWrite.current === version) setDraftSaveFailed(true)
       setError('Device storage failed. Keep this page open.')
     }
   }
   async function submit(data: Change) {
     const storage = await db
-    const tx = storage.transaction(['local', 'queue'], 'readwrite')
+    const tx = storage.transaction(['local', 'queue'], 'readwrite', {durability:'strict'})
+    const draftKey = 'draft:' + actor.current
+    if (data.kind === 'visit') {
+      const saved = await tx.objectStore('local').get(draftKey)
+      if (saved?.started !== data.started || saved?.code !== data.code) {
+        throw Error('This draft was changed or already submitted in another tab.')
+      }
+      await tx.objectStore('local').delete(draftKey)
+    }
     await tx.objectStore('queue').add({ id: crypto.randomUUID(), actor: actor.current, data })
-    if (data.kind === 'visit') await tx.objectStore('local').delete('draft:' + actor.current)
     if (data.kind === 'reply') await tx.objectStore('local').delete('reply:' + actor.current + ':' + data.thread)
     await tx.done
-    await display()
+    if (data.kind === 'visit') setDraft(undefined)
+    await display().catch(() => setError('Saved on device. Refresh to see the local receipt.'))
     void sync()
   }
   async function recover() {
@@ -229,6 +321,7 @@ export function useField() {
     changingAccount.current = true
     try {
       const session = await api<{ code: string }>('login', { code, password })
+      void navigator.storage?.persist?.().catch(() => false)
       await (await db).delete('local', 'pack')
       actor.current = session.code
       week.current = ''
@@ -261,8 +354,14 @@ export function useField() {
     pending,
     busy,
     error,
+    online,
+    sessionExpired,
+    storageInfo,
     loginRequired,
     rejected,
+    deviceSaved,
+    draftSaveFailed,
+    refreshStorage,
     recover,
     recoverNote,
     sync,

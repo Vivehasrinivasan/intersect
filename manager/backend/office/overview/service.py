@@ -2,13 +2,15 @@ from collections import defaultdict
 from datetime import datetime, timedelta
 from hashlib import blake2b
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from src.shared.config import IST
 from src.shared.database import Event, Outlet, Plan, Rep
 from src.modules.planning.service import prioritize, calendar
-from src.modules.coordination.store import history, Cohort, Pulse
+from src.modules.planning.routes import beat_revisions
+from src.modules.visits.location import public_result
+from src.modules.coordination.store import action_for, history, Cohort, CoverRequest, Pulse
 
 
 def local_day(stamp):
@@ -23,7 +25,9 @@ def evidence(rows):
         flags = []
         if v["recap"] == "Disputed":
             flags.append("Disputed recap")
-        if e.result["status"] == "Needs review":
+        if e.result.get("cancelled") or e.result["status"] == "Auto-cancelled":
+            flags.append("Card code mismatch · Auto-cancelled")
+        elif e.result["status"] == "Needs review":
             flags.append("Check evidence")
         if e.result.get("ambiguous"):
             flags.append("Adjacent counters")
@@ -34,7 +38,9 @@ def evidence(rows):
             flags.append("Late sync")
         result = dict(id=e.id, rep=e.rep, at=e.received, day=local_day(v["started"]),
                       data={k: val for k, val in v.items() if k not in ("card", "fix")},
-                      accuracy=(v.get("fix") or {}).get("accuracy"), evidence=e.result, flags=flags)
+                      accuracy=(v.get("fix") or {}).get("accuracy"),
+                      captured=(v.get("fix") or {}).get("captured"), cover=bool(e.result.get("cover")),
+                      evidence=public_result(e.result), flags=flags)
         if v["outcome"] not in ("Skipped", "Cover request", "Call"):
             previous = shop_days[v["code"], result["day"]]
             for other in previous:
@@ -66,8 +72,9 @@ def source_thread(event, category, owner):
     v = event.payload
     return dict(thread=f"{event.rep}:{event.id}:{category}", revision=0, visit=event.id, owner=owner,
                 rep=event.rep, category=category, code=v["code"], decision="", state="Requested",
-                due=(v.get("due") or "") if category == "Promise" else "",
-                messages=[])
+                due=(v.get("due") or "") if category in ("Promise", "Cover request") else "",
+                messages=[dict(actor=event.rep, change="Request cover", at=event.received,
+                               note=v["action"])] if category == "Cover request" else [])
 
 
 def combine(events, visits, outlets, threads, resolved):
@@ -77,7 +84,9 @@ def combine(events, visits, outlets, threads, resolved):
         categories = []
         if visits[event.rep, event.id]["flags"]:
             categories.append("Review")
-        if v["action"]:
+        if v["outcome"] == "Cover request":
+            categories.append("Cover request")
+        elif v["action"]:
             categories.append("Promise")
         if v["quantity"]:
             categories.append("Order")
@@ -91,6 +100,9 @@ def combine(events, visits, outlets, threads, resolved):
                 t["resolution"] = closure.payload["note"]
                 if not t["revision"]:
                     t["state"] = "Resolved"
+    sources = {(event.rep, event.id): event for event in events}
+    for thread in by_key.values():
+        thread["action_for"] = action_for(thread, sources.get((thread["rep"], thread["visit"])))
     return list(by_key.values())
 
 
@@ -115,15 +127,21 @@ def overview(field, office, target):
     week = (target - timedelta(days=target.weekday())).isoformat()
     reps = {r.code: r for r in field.scalars(select(Rep).where(Rep.territory != ""))}
     outlets = {o.code: o for o in field.scalars(select(Outlet).where(Outlet.rep != ""))}
-    events, resolved, changes = [], {}, defaultdict(list)
-    for event in field.scalars(select(Event).order_by(Event.received)):
+    events, resolved, changes, notes = [], {}, defaultdict(list), {}
+    for event in field.scalars(select(Event).order_by(Event.received, Event.id)):
         if event.kind == "visit" and event.payload["code"] in outlets:
             events.append(event)
         elif event.kind == "resolve":
             resolved[event.rep, event.payload["visit"]] = event
+        elif event.kind == "visit_note":
+            notes[event.rep, event.payload["visit"]] = event
         elif event.kind == "beat" and event.payload["week"] == week:
             changes[event.rep].append(event)
     visits = {(v["rep"], v["id"]): v for v in evidence(events)}
+    for key, event in notes.items():
+        if key in visits:
+            visits[key]["data"].update({k: event.payload[k] for k in ("review", "blocker", "questions")})
+            visits[key]["notes_updated"] = event.received
     threads = combine(events, visits, outlets, history(office), resolved)
     decisions = {(t["rep"], t["visit"]): t for t in threads if t["category"] == "Review"}
     latest = {}
@@ -151,8 +169,13 @@ def overview(field, office, target):
             shops.append(dict(**{k: s[k] for k in ("code", "name", "rep", "type", "status", "period",
                 "eligible", "current", "gap", "score", "age", "reason", "recovery", "nearby", "shared")},
                 resumed=resumed, pin=bool(s["pin"]), contact=bool(s["phone"]),
+                billing=[dict(month=m, units=s["billing"].get(m, {}).get("units"),
+                              value=s["billing"].get(m, {}).get("value")) for m in periods],
                 reports=sum(h["day"][:7] == s["period"] for h in s["history"])))
     codes, frozen = cohort(office, day, today, [s["code"] for s in shops if s["eligible"]])
+    for shop in shops:
+        if shop["name"] == shop["code"]:
+            shop["name"] = "Outlet name unavailable"
     pulses = {r.rep: r.at for r in office.scalars(select(Pulse))}
     plans = {p.rep: p for p in field.scalars(select(Plan).where(Plan.week == week))}
     team = []
@@ -163,7 +186,9 @@ def overview(field, office, target):
         team.append(dict(code=code, name=rep.name, territory=rep.territory,
             sync=pulses.get(code), planned=stops, hasPlan=bool(plan),
             original=baseline.get(day, []) if baseline else (None if plan and plan.revision else stops),
-            changes=[dict(reason=e.payload["reason"], at=e.received, stops=e.payload["days"].get(day, []))
-                     for e in edits]))
-    return dict(today=today, day=day, synced=now.isoformat(), reps=team, shops=shops,
+            changes=[dict(revision=r["revision"], reason=r["reason"], at=r["at"], stops=r["days"].get(day, []),
+                          before=r["before"].get(day, []) if r["before"] is not None else None)
+                     for r in beat_revisions(edits)]))
+    pending = office.scalar(select(func.count()).select_from(CoverRequest).where(CoverRequest.state == "Pending"))
+    return dict(today=today, day=day, synced=now.isoformat(), reps=team, shops=shops, pendingCover=pending,
                 visits=list(visits.values())[::-1], threads=threads, cohort=codes, frozen=frozen)

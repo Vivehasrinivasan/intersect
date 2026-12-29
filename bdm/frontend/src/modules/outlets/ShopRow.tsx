@@ -1,5 +1,5 @@
 import { Check, ChevronRight, Store } from 'lucide-react'
-import { comparison, type Shop, type VisitEntry } from '../../shared/models'
+import { comparison, coverDays, displayDate, type Shop, type VisitEntry } from '../../shared/models'
 
 function Reason({ s }: { s: Shop }) {
   const tone = s.recovery ? 'amber' : s.gap ? 'rose' : s.current ? 'green' : 'lilac'
@@ -32,7 +32,7 @@ export function ShopRow({
         <strong>{s.name}</strong>
         <small>
           {time && time + ' · '}
-          {s.type} · {s.code}
+          {s.type}{s.territory&&` · ${s.territory}`}{s.cover&&coverDays(s)[0]&&` · ${displayDate(coverDays(s)[0])}`}
         </small>
       </span>
       {entry ? <span className="badge green">{entry.data.outcome}</span> : <Reason s={s} />}

@@ -1,29 +1,36 @@
 from datetime import datetime, timedelta
+from uuid import uuid5
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from ..database import office_db
 from ..overview.service import source_thread
 from src.shared.config import IST, settings
 from src.shared.database import database, Outlet, Event, Rep, Plan
-from src.modules.coordination.store import append, replay, Update, history, covered
+from src.modules.coordination.store import append, command_data, replay, Update, history, covered
+from src.modules.coordination.cover import cover_lock
 from src.modules.planning.service import eligible
 from .schema import Action
 
 router = APIRouter()
-SPECIAL = {"Accept exception": "Review", "Accept order": "Order", "Reconcile": "Collection"}
+SPECIAL = {"Accept exception": "Review", "Request pin correction": "Review", "Accept order": "Order", "Reconcile": "Collection",
+           "Approve cover": "Cover request", "Decline cover": "Cover request"}
 
 
 def assignment(body, shop, field, office):
     if body.change != "Assign" or not body.due or body.visit:
         raise HTTPException(422, "Assign a dated task to start this thread")
     if body.category == "Cover":
+        cover_lock(office, body.due.isoformat())
         if body.rep == shop.rep or not eligible(shop.data) or shop.data["onboarded"] > body.due.isoformat():
             raise HTTPException(422, "Choose another BDM and an eligible outlet")
         if body.thread != f"cover:{body.code}:{body.due}":
             raise HTTPException(422, "Check the cover date and outlet")
+        if office.get_bind().dialect.name == "postgresql":
+            office.execute(text("select pg_advisory_xact_lock(hashtextextended(:slot, 0))"),
+                           {"slot": f"cover-capacity:{body.rep}:{body.due}"})
         week = body.due - timedelta(days=body.due.weekday())
         plan = field.get(Plan, (body.rep, week.isoformat()))
         stops = plan.days.get(body.due.isoformat(), []) if plan else []
@@ -38,7 +45,7 @@ def assignment(body, shop, field, office):
 
 @router.post("/actions")
 def decide(body: Action, field: Session = Depends(database), office: Session = Depends(office_db)):
-    previous = replay(office, body.id, "Manager", body.model_dump(mode="json"))
+    previous = replay(office, body.id, "Manager", command_data(body))
     if previous:
         return previous
     shop, rep = field.get(Outlet, body.code), field.get(Rep, body.rep)
@@ -65,7 +72,8 @@ def decide(body: Action, field: Session = Depends(database), office: Session = D
         if not event or event.kind != "visit" or event.payload["code"] != body.code or body.change == "Assign":
             raise HTTPException(422, "Check the original visit")
         v = event.payload
-        valid = {"Promise": v["action"], "Review": v["outcome"] not in ("Call", "Cover request", "Skipped"),
+        valid = {"Promise": v["action"], "Cover request": v["outcome"] == "Cover request",
+                 "Review": v["outcome"] not in ("Call", "Cover request", "Skipped"),
                  "Order": v["quantity"], "Collection": v["payment"] != "None"}
         initial = source_thread(event, body.category, shop.rep)
         if body.category == "Promise" and field.scalar(select(Event).where(
@@ -76,4 +84,14 @@ def decide(body: Action, field: Session = Depends(database), office: Session = D
             raise HTTPException(422, "Check the evidence and action type")
         if body.change == "Reconcile" and v["payment"] == "Promised":
             raise HTTPException(422, "A promise cannot be reconciled as a payment")
-    return append(office, body, "Manager", body.id, initial=initial)
+    if body.change == "Approve cover":
+        covering = field.get(Rep, body.cover_rep) if body.cover_rep else None
+        if not covering or not covering.territory or not body.due or shop.rep != body.rep:
+            raise HTTPException(422, "Choose a covering BDM and date for the current outlet assignment")
+        key = uuid5(body.id, "cover assignment")
+        task = Action(id=key, thread=f"cover:{body.code}:{body.due}", revision=0, code=body.code,
+                      rep=covering.code, category="Cover", change="Assign", due=body.due, note=body.note)
+        cover = assignment(task, shop, field, office)
+        append(office, task, "Manager", key, initial=cover, commit=False)
+    with office.no_autoflush:
+        return append(office, body, "Manager", body.id, initial=initial)

@@ -22,6 +22,11 @@ LOCAL_KEYS = {
     "SESSION_SECRET", "PASSWORD_HASHES", "MANAGER_SESSION_SECRET", "MANAGER_PASSWORD_HASH", "MANAGER_NAME",
     "SHOP_CARDS", "CSV_DIRECTORY", "CLOSED_MONTH", "STOPS_PER_DAY", "RECOVERY_SHARE",
 }
+REQUIRED_MODULES = (
+    "fastapi", "uvicorn", "sqlalchemy", "psycopg", "pydantic_settings",
+    "itsdangerous", "tzdata", "certifi", "dotenv",
+)
+SEED_MARKER = ROOT / "bdm/backend/.venv/db-seeded"
 
 
 def python_for(role):
@@ -45,28 +50,71 @@ def configure_files():
             pass
 
 
-def install():
-    configure_files()
+def python_ready(role):
+    python = python_for(role)
+    if not python.is_file():
+        return False
+    check = (
+        "import importlib.util, sys; "
+        f"missing = [m for m in {REQUIRED_MODULES!r} if importlib.util.find_spec(m) is None]; "
+        "sys.exit(bool(missing))"
+    )
+    return subprocess.run([python, "-c", check], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+
+
+def frontend_deps_ready(role):
+    return (ROOT / role / "frontend/node_modules/.bin/vite.cmd").is_file()
+
+
+def frontend_built(role):
+    return (ROOT / role / "frontend/dist/index.html").is_file()
+
+
+def node_tools():
     node = shutil.which("node")
     npm = shutil.which("npm.cmd")
     if not node or not npm:
-        raise SystemExit("Install Node.js 20.19+ (20.x) or 22.12+, then run initial_intersect.cmd again.")
+        raise SystemExit("Install Node.js 20.19+ (20.x) or 22.12+, then try again.")
     version = subprocess.check_output([node, "--version"], text=True).strip()
     major, minor = map(int, version.lstrip("v").split(".")[:2])
     if (major, minor) < (22, 12) and not (major == 20 and minor >= 19):
         raise SystemExit("Intersect setup requires Node.js 20.19+ (20.x) or 22.12+.")
     install_env = os.environ.copy()
     install_env.pop("NODE_ENV", None)
-    for role, _, _, _ in APPS:
+    return npm, install_env
+
+
+def install(existing=(), force=False):
+    configure_files()
+    npm = None
+    install_env = None
+    changed = False
+    for role, port, _, _ in APPS:
+        if not force and port in existing:
+            continue
         backend = ROOT / role / "backend"
         frontend = ROOT / role / "frontend"
         python = python_for(role)
+        need_python = force or not python_ready(role)
+        need_build = force or not frontend_built(role)
+        need_npm_ci = force or (need_build and not frontend_deps_ready(role))
+        if not (need_python or need_build or need_npm_ci):
+            continue
+        changed = True
         print(f"Preparing the {role} workspace...", flush=True)
-        if not python.is_file():
-            run([sys.executable, "-m", "venv", ".venv"], backend)
-        run([python, "-m", "pip", "--disable-pip-version-check", "install", "-r", "requirements.txt"], backend)
-        run([npm, "ci", "--include=dev", "--no-audit", "--no-fund", "--prefer-offline"], frontend, install_env)
-        run([npm, "run", "build"], frontend)
+        if need_python:
+            if not python.is_file():
+                base_python = getattr(sys, "_base_executable", sys.executable)
+                run([base_python, "-m", "venv", ".venv"], backend)
+            run([python, "-m", "pip", "--disable-pip-version-check", "install", "-r", "requirements.txt"], backend)
+        if need_npm_ci or need_build:
+            if npm is None:
+                npm, install_env = node_tools()
+            if need_npm_ci:
+                run([npm, "ci", "--include=dev", "--no-audit", "--no-fund", "--prefer-offline"], frontend, install_env)
+            if need_build:
+                run([npm, "run", "build"], frontend)
+    return changed
 
 
 def check_config():
@@ -166,8 +214,7 @@ def main(setup):
         start(existing, env)
         return
     lock_folder = ROOT / "bdm/backend/.venv"
-    if setup:
-        lock_folder.mkdir(exist_ok=True)
+    lock_folder.mkdir(parents=True, exist_ok=True)
     with (lock_folder / "intersect.lock").open("a+b") as lock:
         try:
             msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
@@ -177,17 +224,12 @@ def main(setup):
 
 
 def prepare_and_start(setup, existing, env):
-    if setup:
-        install()
-    for role, port, _, _ in APPS:
-        if port in existing:
-            continue
-        files = (python_for(role), ROOT / role / "frontend/dist/index.html", ROOT / role / "backend/.env")
-        if not all(path.is_file() for path in files):
-            raise SystemExit(f"Run initial_intersect.cmd to prepare {role}.")
+    did_install = install(existing=existing, force=setup)
     run([python_for("bdm"), Path(__file__), "check-config"], ROOT, env)
-    if setup:
+    if setup or did_install or not SEED_MARKER.is_file():
         run([python_for("bdm"), "-m", "src.modules.outlets.importer", "--if-empty"], ROOT / "bdm/backend", env)
+        SEED_MARKER.parent.mkdir(parents=True, exist_ok=True)
+        SEED_MARKER.write_text("ok\n", encoding="utf-8")
     start(existing, env)
 
 

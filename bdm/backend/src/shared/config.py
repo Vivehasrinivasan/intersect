@@ -17,6 +17,7 @@ class Settings(BaseSettings):
     password_hashes: dict[str, str] = {}
     shop_cards: dict[str, str] = {}
     csv_directory: Path = Path("../..")
+    maps_directory: Path = Path("maps_data")
     closed_month: str = ""
     stops_per_day: int = Field(6, ge=1, le=25)
     recovery_share: float = Field(.2, ge=0, le=1)

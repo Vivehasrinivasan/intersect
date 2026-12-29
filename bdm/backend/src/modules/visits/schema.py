@@ -17,6 +17,11 @@ class Fix(StrictModel):
     captured: AwareDatetime
 
 
+class SurveyAnswer(StrictModel):
+    question: Text = Field(min_length=1)
+    answer: Text = Field(min_length=1)
+
+
 class Visit(StrictModel):
     kind: Literal["visit"]
     code: Text
@@ -27,7 +32,10 @@ class Visit(StrictModel):
     card: Text = ""
     exception: Text = ""
     review: Text = ""
+    review_previous: date | None = None
+    review_current: date | None = None
     blocker: Text = ""
+    questions: list[SurveyAnswer] = Field(default_factory=list, max_length=5)
     action: Text = ""
     assignee: Literal["BDM", "Manager"] = "BDM"
     due: date | None = None
@@ -43,6 +51,13 @@ class Visit(StrictModel):
     def validate_answers(self):
         if self.finished < self.started:
             raise ValueError("Check your device clock")
+        if (self.review_previous is None) != (self.review_current is None):
+            raise ValueError("Choose both purchase comparison dates")
+        if self.review_previous and self.review_current:
+            if self.outcome not in ("Owner", "Staff"):
+                raise ValueError("Purchase comparisons require a conversation")
+            if self.review_previous >= self.review_current:
+                raise ValueError("The previous purchase date must be before the current date")
         if self.outcome in ("Owner", "Staff"):
             if not self.review or not self.blocker:
                 raise ValueError("Record the comparison and blocker")
@@ -50,7 +65,7 @@ class Visit(StrictModel):
                 raise ValueError("Enter a positive payment amount")
             if (self.quantity and not self.order) or (not self.quantity and not self.no_order):
                 raise ValueError("Enter a model and quantity or a reason for no order")
-        elif self.quantity or self.amount or self.payment != "None":
+        elif self.quantity or self.amount or self.payment != "None" or self.questions:
             raise ValueError("Attempts and calls cannot record commercial outcomes")
         if self.outcome in ("Skipped","Cover request") and not self.exception:
             raise ValueError("Explain the schedule change")
@@ -97,7 +112,15 @@ class Reply(StrictModel):
     note: Text = Field(min_length=1)
 
 
+class VisitNote(StrictModel):
+    kind: Literal["visit_note"]
+    visit: UUID
+    review: Text = Field(min_length=1)
+    blocker: Text = Field(min_length=1)
+    questions: list[SurveyAnswer] = Field(default_factory=list, max_length=5)
+
+
 class Operation(StrictModel):
     id: UUID
     actor: str
-    data: Visit | Beat | Resolve | Reply = Field(discriminator="kind")
+    data: Visit | Beat | Resolve | Reply | VisitNote = Field(discriminator="kind")

@@ -7,8 +7,10 @@ from ...shared.config import IST
 from ...shared.database import database, Event, Rep, Outlet
 from ..auth.routes import current_rep
 from ..planning.routes import validate_plan
-from .schema import Operation, Beat, Visit, Reply
+from .schema import Operation, Beat, Visit, Reply, VisitNote
+from .location import public_result
 from ..coordination.store import office_engine, history, covered, append
+from ..coordination.cover import cover_lock
 from .service import assess
 
 router = APIRouter()
@@ -21,6 +23,12 @@ def sync(op: Operation, rep: Rep = Depends(current_rep), db: Session = Depends(d
     key = (rep.code, str(op.id))
     body = op.data
     data = body.model_dump(mode="json")
+    if isinstance(body, Visit) and not body.questions:
+        data.pop("questions")
+    if isinstance(body, Visit) and body.review_previous is None:
+        # Keep the original payload shape for retries from older offline clients.
+        data.pop("review_previous")
+        data.pop("review_current")
     if isinstance(body, Reply):
         if not office_engine():
             raise HTTPException(503, "Manager inbox unavailable")
@@ -46,21 +54,40 @@ def sync(op: Operation, rep: Rep = Depends(current_rep), db: Session = Depends(d
         if not shop or not shop.rep:
             raise HTTPException(403, "Outlet outside your assignment")
         if shop.rep != rep.code:
+            if body.outcome == "Cover request":
+                raise HTTPException(403, "Only the primary BDM can request cover")
             day = body.started.astimezone(IST).date().isoformat()
             if not office_engine():
                 raise HTTPException(403, "Outlet outside your assignment")
             with Session(office_engine()) as office:
-                assignments = [t for t in history(office, rep.code) if t["owner"] == shop.rep
-                               and datetime.fromisoformat(t["messages"][0]["at"]) <= body.started]
+                cover_lock(office, day)
+                assignments = [t for t in history(office, rep.code, at=body.started) if t["owner"] == shop.rep]
                 if body.code not in covered(assignments, rep.code, day):
                     raise HTTPException(403, "No active cover for this outlet and date")
+                slot = next(t for t in assignments if t["category"] == "Cover" and
+                            t["code"] == body.code and t["due"] == day and t["rep"] == rep.code)
+                result = assess(body, shop.data, db)
+                if not result.get("cancelled"):
+                    result["cover"] = True
+                    if slot["visit"]:
+                        result["cover_request"] = slot["visit"]
+                return record_event(db, key, body, data, result)
         result = assess(body, shop.data, db)
+    elif isinstance(body, VisitNote):
+        source = db.get(Event, (rep.code, str(body.visit)))
+        if not source or source.kind != "visit" or source.payload["outcome"] not in ("Owner", "Staff"):
+            raise HTTPException(403, "Only the BDM who recorded a conversation can edit its notes")
+        result = {"status": "Notes updated"}
     else:
         source = db.get(Event, (rep.code, str(body.visit)))
         if not source or source.kind != "visit" or not source.payload.get("action") or source.payload["assignee"] != "BDM":
             raise HTTPException(403, "No assigned follow-up")
         result = {"status": "Resolved"}
-    record = Event(rep=rep.code, id=key[1], received=datetime.now(IST).isoformat(),
+    return record_event(db, key, body, data, result)
+
+
+def record_event(db, key, body, data, result):
+    record = Event(rep=key[0], id=key[1], received=datetime.now(IST).isoformat(),
                    kind=body.kind, payload=data, result=result)
     db.add(record)
     try:
@@ -76,4 +103,4 @@ def sync(op: Operation, rep: Rep = Depends(current_rep), db: Session = Depends(d
 def receipt(event, data):
     if event.payload != data:
         raise HTTPException(409, "Operation ID already used for a different change")
-    return {"id": event.id, "result": event.result}
+    return {"id": event.id, "result": public_result(event.result)}

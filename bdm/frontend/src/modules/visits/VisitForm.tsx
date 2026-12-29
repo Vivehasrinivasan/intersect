@@ -1,7 +1,9 @@
 import { useState, useRef, useEffect } from 'react'
 import { Camera, LocateFixed, Check, ArrowRight, MapPin } from 'lucide-react'
-import { comparison, localDay, periodName, type Shop, type Visit } from '../../shared/models'
+import { displayDate, localDay, shift, type Shop, type Visit } from '../../shared/models'
 import type { Field } from '../../shared/sync'
+import { ReviewQuestions } from './ReviewQuestions'
+import { BillingTable } from '../outlets/BillingTable'
 
 const prompts: Record<string, string[]> = {
   'General Trade': [
@@ -35,34 +37,24 @@ const prompts: Record<string, string[]> = {
 }
 
 export function beginVisit(s: Shop, outcome = 'Owner'): Visit {
-  const { current, prior, prev } = comparison(s)
-  const review = s.recovery
-    ? 'Reviewed break in billing'
-    : s.type === 'Multi-Yard'
-      ? ''
-      : current && prior
-        ? periodName(prev) +
-          ' ' +
-          prior.units +
-          ' → ' +
-          periodName(s.period) +
-          ' ' +
-          current.units +
-          ' units'
-        : 'Reviewed purchase history'
+  const started = new Date().toISOString()
+  const monthEnd = shift(s.period + '-01', 32).slice(0, 7) + '-01'
+  const closedDate = shift(monthEnd, -1)
   return {
     kind: 'visit',
     code: s.code,
-    started: new Date().toISOString(),
+    started,
     finished: '',
     outcome,
     fix: null,
     card: '',
     exception: '',
-    review,
+    review: '',
+    review_previous: shift(s.period + '-01', -1),
+    review_current: closedDate <= localDay(started) ? closedDate : null,
     blocker: '',
     action: '',
-    assignee: 'BDM',
+    assignee: outcome === 'Cover request' ? 'Manager' : 'BDM',
     due: null,
     payment: 'None',
     amount: 0,
@@ -94,10 +86,14 @@ export function VisitForm({
   field,
   shop,
   done,
+  report,
+  shopCodes = [],
 }: {
   field: Field
   shop: Shop
   done: (saved: boolean) => void
+  report?: () => void
+  shopCodes?: string[]
 }) {
   const v = field.draft!
   const [message, setMessage] = useState('')
@@ -137,17 +133,21 @@ export function VisitForm({
   const conversation = ['Staff', 'Owner'].includes(v.outcome)
   const call = v.outcome === 'Call'
   const scheduleChange = ['Skipped', 'Cover request'].includes(v.outcome)
+  const trimmedCard = v.card.trim().toUpperCase()
+  const codeMismatch = !call && !scheduleChange && !!trimmedCard && trimmedCard !== shop.code.toUpperCase() &&
+    shopCodes.some(code => code.toUpperCase() === trimmedCard)
   const labels = prompts[shop.type] || prompts['General Trade']
   const needsTask = !conversation || v.payment === 'Promised' || !!v.action.trim() || !!v.due
   const allowOrder = !!shop.status && !['hold', 'inactive'].includes(shop.status)
   const noHistory = !Object.keys(shop.billing).length
+  const visitDay = localDay(v.started)
   const tasks = (
     <div className="fields">
       <input
         aria-label="Next action"
         required={needsTask}
         maxLength={500}
-        placeholder={needsTask ? 'What happens next?' : 'Next step, if agreed'}
+        placeholder={v.outcome==='Cover request'?'Why do you need cover?':needsTask ? 'What happens next?' : 'Next step, if agreed'}
         value={v.action}
         onChange={(e) => edit({ action: e.target.value })}
       />
@@ -164,7 +164,7 @@ export function VisitForm({
           </select>
         </label>
         <label>
-          Due date
+          {v.outcome==='Cover request'?'Requested cover date':'Due date'}
           <input
             type="date"
             required={needsTask}
@@ -183,31 +183,39 @@ export function VisitForm({
       const payload = { ...v, finished: new Date().toISOString() }
       if (!conversation) {
         payload.review = ''
+        payload.review_previous = null
+        payload.review_current = null
         payload.blocker = ''
+        payload.questions = []
       }
       if (scheduleChange || call) {
         payload.fix = null
         payload.card = ''
       }
+      if (v.outcome==='Cover request') payload.exception=payload.action
       await field.submit(payload)
       done(true)
-    } catch {
+    } catch (error) {
       active.current = true
-      setMessage('Unable to save. Check available storage and retry.')
+      setMessage(error instanceof Error ? error.message : 'Unable to save. Check available storage and retry.')
       setBusy(false)
     }
   }
   if (confirm)
     return (
-      <section className="fields">
+      <section className="fields visit-recap">
         <h2>Visit recap</h2>
         <p>
           {shop.name} · {v.outcome}
         </p>
         {conversation && (
           <>
+            {v.review_previous && v.review_current && (
+              <p>Purchase comparison · {displayDate(v.review_previous, { dateStyle: 'medium' })} → {displayDate(v.review_current, { dateStyle: 'medium' })}</p>
+            )}
             <b>{v.review}</b>
             <p>{v.blocker}</p>
+            {v.questions?.map((item,i)=><p key={i}><strong>{item.question}</strong> · {item.answer}</p>)}
             <p>
               Payment · {v.payment} {v.amount || ''} {v.reference}
             </p>
@@ -243,9 +251,16 @@ export function VisitForm({
     )
   return (
     <form
-      className="fields"
+      className="fields visit-form"
       onSubmit={(e) => {
         e.preventDefault()
+        if (conversation && (!v.review_previous || !v.review_current || v.review_previous >= v.review_current)) {
+          setMessage('Choose both purchase dates, with the previous date before the current date.')
+          return
+        }
+        if (conversation && v.questions?.some(item=>!item.question.trim() || !item.answer.trim())) {
+          setMessage('Complete or remove the additional questions.'); return
+        }
         setMessage('')
         setConfirm(true)
         e.currentTarget.closest('dialog')?.scrollTo(0, 0)
@@ -279,14 +294,14 @@ export function VisitForm({
             'Call',
             'Skipped',
             'Cover request',
-          ].map((x) => (
+          ].filter(x=>x!=='Cover request'||v.outcome==='Cover request').map((x) => (
             <option key={x} value={x}>
               {['Owner', 'Staff'].includes(x) ? 'Spoke to ' + x.toLowerCase() : x}
             </option>
           ))}
         </select>
       </label>
-      {scheduleChange && (
+      {v.outcome==='Skipped' && (
         <label>
           Reason
           <input
@@ -302,7 +317,7 @@ export function VisitForm({
           <strong>
             <MapPin size={16} />{' '}
             {shop.shared || shop.nearby
-              ? 'Nearby counters · check shop code'
+              ? 'Nearby counters · check the shop card'
               : shop.pin
                 ? 'Check in at the counter'
                 : 'Master pin missing'}
@@ -364,25 +379,39 @@ export function VisitForm({
             ))}
           </select>
           <small>Server checks the card and location after sync. Exceptions go to review.</small>
+          {codeMismatch && <small role="alert">This code belongs to a different outlet. Submitting will auto-cancel this visit.</small>}
           {message && <small role="alert">{message}</small>}
         </section>
       )}
       {conversation ? (
         <>
-          <label>
-            1 ·{' '}
-            {shop.recovery
-              ? 'What changed since the last order?'
-              : noHistory
-                ? 'Does this shop sell iPhones?'
-                : labels[0]}
-            <input
-              required
-              maxLength={500}
-              value={v.review}
-              onChange={(e) => edit({ review: e.target.value })}
-            />
-          </label>
+          <div className="visit-reference">
+            <details><summary>Last six months of billing</summary><BillingTable shop={shop}/></details>
+            {report&&<button type="button" onClick={report}>Open six-month visit report</button>}
+          </div>
+          <section className="fields visit-section purchase-comparison">
+            <strong>1 · Purchase comparison</strong>
+            <div className="split">
+              <label>
+                Previous period date
+                <input type="date" required max={v.review_current ? shift(v.review_current, -1) : visitDay}
+                  value={v.review_previous || ''} onChange={(e) => edit({ review_previous: e.target.value || null })} />
+              </label>
+              <label>
+                Current period date
+                <input type="date" required min={v.review_previous ? shift(v.review_previous, 1) : undefined}
+                  max={visitDay} value={v.review_current || ''}
+                  onChange={(e) => edit({ review_current: e.target.value || null })} />
+              </label>
+            </div>
+            <label>
+              {shop.recovery ? 'What changed since the last order?' : noHistory ? 'What did the shop say about iPhone purchases?' : labels[0]}
+              <textarea required rows={3} maxLength={500} value={v.review}
+                placeholder="Describe the change, or say if the shop couldn't compare."
+                onChange={(e) => edit({ review: e.target.value })} />
+            </label>
+          </section>
+          <section className="fields visit-section">
           <label>
             2 · {labels[1]}
             <input
@@ -395,13 +424,17 @@ export function VisitForm({
           </label>
           <div className="chips">
             {['Stock shortage', 'Low demand', 'Margin', 'No blocker'].map((x) => (
-              <button type="button" key={x} onClick={() => edit({ blocker: x })}>
+              <button type="button" key={x} aria-pressed={v.blocker===x} onClick={() => edit({ blocker: x })}>
                 {x}
               </button>
             ))}
           </div>
+          </section>
+          <section className="fields visit-section">
           <strong>3 · {labels[2]}</strong>
           {tasks}
+          </section>
+          <section className="fields visit-section">
           <label>
             4 · {labels[3]}
             <select
@@ -436,6 +469,8 @@ export function VisitForm({
               <small>Pending reconciliation · outstanding balance unavailable</small>
             </>
           )}
+          </section>
+          <section className="fields visit-section">
           <strong>5 · {labels[4]}</strong>
           {allowOrder ? (
             <div className="split">
@@ -471,13 +506,17 @@ export function VisitForm({
               onChange={(e) => edit({ no_order: e.target.value })}
             />
           )}
+          </section>
+          <ReviewQuestions items={v.questions || []} change={questions=>edit({questions})}/>
         </>
       ) : (
         <>
-          <strong>{call ? 'Call notes and next step' : 'Retry plan'}</strong>
+          <strong>{v.outcome==='Cover request'?'Send a request to the manager':call ? 'Call notes and next step' : 'Retry plan'}</strong>
           {tasks}
         </>
       )}
+      <small className="draft-status" role="status">{field.draftSaveFailed?'Draft storage failed. Retry before closing.':field.deviceSaved?'Draft saved on this device':'Saving draft to this device…'}</small>
+      {field.draftSaveFailed&&<button type="button" onClick={()=>void field.saveDraft(latest.current)}>Retry saving draft</button>}
       <button className="primary" disabled={locating}>
         Review recap
         <ArrowRight />

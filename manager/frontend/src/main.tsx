@@ -1,6 +1,6 @@
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react'
 import {createRoot} from 'react-dom/client'
-import {ArrowRight, ClipboardCheck, LayoutGrid, LogOut, MapPinned, RefreshCw, Route, Wallet} from 'lucide-react'
+import {ArrowRight, CalendarDays, ChevronLeft, ChevronRight, ClipboardCheck, LayoutGrid, LogOut, MapPinned, Menu, RefreshCw, Route, Wallet, X} from 'lucide-react'
 import '@fontsource-variable/dm-sans'
 import './style.css'
 import {api, month, stamp, stale, type Account, type Overview, type Row} from './shared'
@@ -8,9 +8,12 @@ import {metrics} from './modules/metrics'
 import {Board, Summary, Team} from './modules/Board'
 import {Worklist} from './modules/Worklist'
 import {Details} from './modules/Details'
+import {MonthlySummary} from './modules/MonthlySummary'
+import {CoverDesk} from './modules/CoverDesk'
 
 const tabs=[['Needs action',LayoutGrid,'queue'],['Daily beats',Route,'beats'],
-  ['Coverage',MapPinned,'coverage'],['Visits',ClipboardCheck,'visits'],['Commercial',Wallet,'trade']] as const
+  ['Coverage',MapPinned,'coverage'],['Visits',ClipboardCheck,'visits'],['Commercial',Wallet,'trade'],
+  ['Monthly summary',CalendarDays,'monthly']] as const
 
 function Brand(){
   return <div className="brand"><img src="/mark.svg" width="34" alt=""/>Intersect <span>Manager</span></div>
@@ -42,6 +45,7 @@ function App(){
 function Dashboard({account}:{account:Account}){
   const [d,set]=useState<Overview>()
   const [day,date]=useState('')
+  const [period,setPeriod]=useState('')
   const [area,territory]=useState('')
   const [rep,person]=useState('')
   const [type,kind]=useState('')
@@ -52,7 +56,25 @@ function Dashboard({account}:{account:Account}){
   const [error,fail]=useState('')
   const [notice,notify]=useState('')
   const [busy,wait]=useState(false)
+  const [menuOpen,setMenuOpen]=useState(false)
+  const sidebar=useRef<HTMLDialogElement>(null)
+  const chipsRef=useRef<HTMLDivElement>(null)
+  const [chipScroll,setChipScroll]=useState({left:false,right:false})
   const seq=useRef(0)
+  const syncChips=useCallback(()=>{
+    const el=chipsRef.current
+    if(!el){setChipScroll({left:false,right:false});return}
+    setChipScroll({
+      left:el.scrollLeft>4,
+      right:el.scrollLeft+el.clientWidth<el.scrollWidth-4,
+    })
+  },[])
+  useEffect(()=>{
+    const el=sidebar.current
+    if(!el)return
+    if(menuOpen&&!el.open)el.showModal()
+    else if(!menuOpen&&el.open)el.close()
+  },[menuOpen])
   const load=useCallback(async()=>{
     const id=++seq.current
     wait(true)
@@ -79,29 +101,83 @@ function Dashboard({account}:{account:Account}){
   useEffect(()=>{
     if(notice){const timer=setTimeout(()=>notify(''),3500);return ()=>clearTimeout(timer)}
   },[notice])
+  useEffect(()=>{
+    syncChips()
+    window.addEventListener('resize',syncChips)
+    return ()=>window.removeEventListener('resize',syncChips)
+  },[syncChips,d,index])
   const m=useMemo(()=>d&&metrics(d,d.reps.filter(r=>(!area||r.territory===area)&&(!rep||r.code===rep)),type,index===0?day:''),
     [d,area,rep,type,day,index])
   async function logout(){
     try{await api('logout',{});location.replace('/')}catch{fail('Sign out failed. Check your connection and retry.')}
   }
   function pick(key=''){choose(key);search('')}
-  function go(i:number){tab(i);pick();window.scrollTo(0,0)}
+  function go(n: number) { tab(n); pick(); setMenuOpen(false); window.scrollTo(0, 0) }
   const [title,,group]=tabs[index]
-  const data=m?.[group]||{}
+  const data=group==='monthly'?{}:m?.[group]||{}
+  const showCover=index===0&&chosen==='Temporary cover'
+  const pending=(d?.pendingCover||0)+(d?.threads.filter(t=>t.category==='Cover request'&&t.state==='Requested').length||0)
   const key=chosen in data?chosen:index===0 && !day && !data['Open work']?.length?'Suggestions':Object.keys(data)[0]
   const focus=(key:string)=>{
     pick(key)
     document.getElementById('work')?.scrollIntoView({block:'start'})
+    requestAnimationFrame(()=>{
+      chipsRef.current?.querySelector<HTMLElement>('[aria-pressed="true"]')?.scrollIntoView({inline:'nearest',block:'nearest'})
+      syncChips()
+    })
+  }
+  function scrollChips(dir:-1|1){
+    const el=chipsRef.current
+    if(!el)return
+    el.scrollBy({left:dir*Math.max(150,Math.round(el.clientWidth*0.65)),behavior:'smooth'})
   }
   return <>
     <header><div className="wrap">
-      <Brand/>
+      <button type="button" className="brand brand-trigger" aria-haspopup="dialog" aria-expanded={menuOpen}
+        aria-label="Open sections menu" onClick={()=>setMenuOpen(true)}>
+        <Menu size={20} className="brand-menu-icon" aria-hidden="true"/>
+        <img src="/mark.svg" width="34" alt=""/>Intersect <span>Manager</span>
+      </button>
       <nav>{tabs.map(([name,Icon],i)=><button className={index===i?'active':''} key={name} onClick={()=>go(i)}>
         <Icon size={17}/>{name}</button>)}</nav>
       <button className="logout" title={account.name+' · Sign out'} aria-label="Sign out" onClick={logout}>
         <span>{account.name.split(' ').slice(0,2).map(n=>n[0]).join('')}</span><LogOut size={17}/>
       </button>
     </div></header>
+    <dialog ref={sidebar} className="nav-drawer" aria-label="Manager sections"
+      onCancel={e=>{e.preventDefault();setMenuOpen(false)}}
+      onClick={e=>{if(e.target===sidebar.current)setMenuOpen(false)}}>
+      <div className="nav-drawer-inner">
+        <div className="nav-drawer-head">
+          <Brand/>
+          <button type="button" className="nav-drawer-close" aria-label="Close sections menu" onClick={()=>setMenuOpen(false)}>
+            <X size={20}/>
+          </button>
+        </div>
+        <div className="nav-drawer-body">
+          <small className="nav-drawer-label">Sections</small>
+          <div className="nav-drawer-list">
+            {tabs.map(([name,Icon],i)=><button key={name} type="button"
+              aria-current={index===i?'page':undefined}
+              className={'nav-drawer-item'+(index===i?' active':'')}
+              onClick={()=>go(i)}>
+              <Icon size={18}/>
+              <span>{name}</span>
+              {i===0&&pending>0&&<span className="cover-work-count" aria-label={pending+' pending requests'}>{pending}</span>}
+            </button>)}
+          </div>
+        </div>
+        <div className="nav-drawer-foot">
+          <div className="nav-drawer-account">
+            <span>{account.name.split(' ').slice(0,2).map(n=>n[0]).join('')}</span>
+            <strong>{account.name}</strong>
+          </div>
+          <button type="button" className="nav-drawer-signout" onClick={logout}>
+            <LogOut size={16}/> Sign out
+          </button>
+        </div>
+      </div>
+    </dialog>
     <main className="wrap">
       <div className="heading spread"><h1>{title}</h1>
         <button className="refresh" disabled={busy} onClick={load}><RefreshCw size={15}/>
@@ -110,16 +186,16 @@ function Dashboard({account}:{account:Account}){
       {notice&&<p role="status">{notice}</p>}
       {d&&m&&<>
         <div className="filters">
-          <label className="date">{index===0?'Inbox date':'Activity'}
+          {group!=='monthly'&&<label className="date">{index===0?'Inbox date':'Activity'}
             <input aria-label="Activity date" type="date" value={index===0?day:day||d.today}
-              onChange={e=>{date(e.target.value);pick()}}/></label>
+              onChange={e=>{date(e.target.value);pick()}}/></label>}
           <select aria-label="Territory" value={area} onChange={e=>{territory(e.target.value);person('');pick()}}>
             <option value="">All territories</option>
             {d.reps.map(r=><option key={r.code}>{r.territory}</option>)}
           </select>
           <select aria-label="BDM" value={rep} onChange={e=>{person(e.target.value);pick()}}>
             <option value="">All BDMs</option>
-            {d.reps.filter(r=>!area||r.territory===area).map(r=><option key={r.code} value={r.code}>{r.name}</option>)}
+            {d.reps.filter(r=>group==='monthly'||!area||r.territory===area).map(r=><option key={r.code} value={r.code}>{r.name} · {r.territory}</option>)}
           </select>
           <select aria-label="Outlet type" value={type} onChange={e=>{kind(e.target.value);pick()}}>
             <option value="">All outlet types</option>
@@ -128,19 +204,37 @@ function Dashboard({account}:{account:Account}){
           {(area||rep||type||day||query)&&<button onClick={()=>{date('');person('');territory('');kind('');pick()}}>Reset</button>}
           <button className="sync" onClick={()=>go(1)}><i/>{m.team.filter(r=>stale(r,d)).length} of {m.team.length} stale or unseen</button>
         </div>
+        {group==='monthly'?<MonthlySummary overview={d} area={area} rep={rep} type={type} open={open}
+          period={period||d.today.slice(0,7)} setPeriod={setPeriod}/>:<>
         {index===0?<Board m={m} pick={focus} territory={code=>{person(code);focus('Missed billers')}}/>:<>
-          {index===2&&<p>Coverage on {d.day} · {m.coverage.Covered.length} of {m.coverage.Eligible.length} eligible outlets with supported or accepted conversations.
+          {index===2&&<p className="view-context">Coverage on {d.day} · {m.coverage.Covered.length} of {m.coverage.Eligible.length} eligible outlets with supported or accepted conversations.
             {d.frozen?' Cohort frozen.':' Current eligibility estimate.'} Billing and historical logs through {d.shops[0]&&month(d.shops[0].period)}.</p>}
-          {index===3&&<p>Field submissions on {d.day}. Recaps are BDM reports. Independent merchant confirmation is unavailable.</p>}
-          {index===4&&<p>Activity on {d.day}. Managers record decisions manually against external references.</p>}
+          {index===3&&<p className="view-context">Field submissions on {d.day}. Select a row to read the full visit report.</p>}
+          {index===4&&<p className="view-context">Activity on {d.day}. Record decisions against external order and payment references.</p>}
           <Summary data={data} tab={title} choose={pick} selected={key}/>
           {index===1&&<Team m={m} d={d} select={code=>{person(code);pick()}}/>}
         </>}
         <div id="work">
-          {index===0&&<div className="chips">{Object.entries(data).map(([k])=>
-            <button key={k} className={key===k?'chosen':''} onClick={()=>pick(k)}>{k}</button>)}</div>}
-          <Worklist key={title+key} rows={data[key]||[]} title={key} d={d} open={open} query={query} setQuery={search}/>
-        </div>
+          {index===0&&<div className="chips-bar">
+            {chipScroll.left&&<button type="button" className="chips-scroll" aria-label="Scroll tabs left" onClick={()=>scrollChips(-1)}>
+              <ChevronLeft size={17}/>
+            </button>}
+            <div className="chips" ref={chipsRef} onScroll={syncChips}>{Object.keys(data).flatMap(k=>{
+              const button=<button key={k} aria-pressed={!showCover&&key===k} className={!showCover&&key===k?'chosen':''}
+                onClick={()=>pick(k)}>{k}</button>
+              return k==='Open work'?[button,<button key="Temporary cover" aria-pressed={showCover}
+                className={showCover?'chosen cover-work-chip':'cover-work-chip'} onClick={()=>pick('Temporary cover')}>
+                Temporary cover
+                {pending>0&&<span className="cover-work-count" aria-label={pending+' pending requests'}>{pending}</span>}
+              </button>]:[button]
+            })}</div>
+            {chipScroll.right&&<button type="button" className="chips-scroll" aria-label="Scroll tabs right" onClick={()=>scrollChips(1)}>
+              <ChevronRight size={17}/>
+            </button>}
+          </div>}
+          {showCover?<CoverDesk overview={d} refresh={()=>void load()} open={open}/>:
+            <Worklist key={title+key} rows={data[key]||[]} title={key} d={d} open={open} query={query} setQuery={search}/>}
+        </div></>}
         {row&&<Details row={row} d={d} close={()=>open(undefined)}
           refresh={()=>{open(undefined);notify('Saved · Available to the BDM on sync')}}/>}
       </>}

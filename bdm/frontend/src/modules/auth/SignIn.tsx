@@ -48,8 +48,11 @@ export function SignIn({ field }: { field: Field }) {
         await openAccount(String(d.get('code')), String(d.get('password')))
       }}
     >
-      <img width="44" src="/mark.svg" />
-      <h1>{options ? 'Choose your BDM account' : 'Sign in to Intersect'}</h1>
+      <div className="brand">
+        <img src="/mark.svg" alt="" />
+        Intersect
+      </div>
+      <h1>{options ? 'Choose your BDM account' : 'Sign in'}</h1>
       {loading ? <p>Loading sign-in…</p> : options ? (
         <label>
           BDM account
@@ -60,14 +63,14 @@ export function SignIn({ field }: { field: Field }) {
             <option value="" disabled>Select your name</option>
             {options.map((account) => (
               <option key={account.code} value={account.code}>
-                {account.name} · {account.territory} · {account.code}
+                {account.name} · {account.territory}
               </option>
             ))}
           </select>
         </label>
       ) : options === null ? (
         <>
-          <label>BDM code<input required name="code" autoComplete="username" /></label>
+          <label>Account username<input required name="code" autoComplete="username" /></label>
           <label>Password<input type="password" required name="password" autoComplete="current-password" /></label>
         </>
       ) : <button type="button" onClick={loadOptions}>Retry</button>}

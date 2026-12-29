@@ -1,7 +1,14 @@
 import { useState } from 'react'
 import { ChevronDown, ChevronUp, X } from 'lucide-react'
-import { displayDate, localDay, visits, type Pack } from '../../shared/models'
+import { displayDate, localDay, visits, type Pack, type Shop } from '../../shared/models'
 import type { Field } from '../../shared/sync'
+
+function kilometres(a: NonNullable<Shop['pin']>, b: NonNullable<Shop['pin']>) {
+  const radians = Math.PI / 180
+  const h = Math.sin((a[0]-b[0])*radians/2)**2 +
+    Math.cos(a[0]*radians)*Math.cos(b[0]*radians)*Math.sin((a[1]-b[1])*radians/2)**2
+  return 12742 * Math.asin(Math.sqrt(Math.min(1,h)))
+}
 
 export function Planner({
   pack,
@@ -42,18 +49,31 @@ export function Planner({
   const [code, setCode] = useState(initial || '')
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
   const list = days[date]
-  const from = Object.keys(days).find((d) => days[d].includes(code))
+  const fromDay = (id:string) => Object.keys(days).find(d=>days[d].includes(id))
+  const from = fromDay(code)
   const shops = new Map(pack.shops.map((s) => [s.code, s]))
+  const anchor = [...list].reverse().map(id=>shops.get(id)).find(s=>s?.pin) ||
+    visits(pack).filter(e=>localDay(e.data.started)===date && !['Skipped','Call','Cover request'].includes(e.data.outcome))
+      .map(e=>shops.get(e.data.code)).find(s=>s?.pin)
+  const canAdd = (id:string, original=fromDay(id)) => original !== date &&
+    !(date===pack.today && locked.has(id)) && !(original && (original < pack.today || (original===pack.today && locked.has(id))))
+  const suggestions = pack.shops.filter(s=>s.eligible && s.pin && canAdd(s.code)).map(shop=>({
+    shop, distance: anchor?.pin && shop.pin ? kilometres(anchor.pin,shop.pin) : null,
+  })).filter(x=>x.distance===null || x.distance<=10)
+    .sort((a,b)=>b.shop.score-a.shop.score||(a.distance??0)-(b.distance??0)||a.shop.code.localeCompare(b.shop.code))
   function reorder(index: number, offset: number) {
     const items = [...list]
     items.splice(index + offset, 0, ...items.splice(index, 1))
     setDays({ ...days, [date]: items })
   }
-  function add() {
+  function add(id:string) {
+    const original = fromDay(id)
+    if (!canAdd(id, original)) return
     const changed = { ...days }
-    if (from) changed[from] = days[from].filter((c) => c !== code)
-    changed[date] = [...changed[date], code]
+    if (original) changed[original] = days[original].filter((c) => c !== id)
+    changed[date] = [...changed[date], id]
     setDays(changed)
     setCode('')
   }
@@ -63,6 +83,7 @@ export function Planner({
       onSubmit={async (e) => {
         e.preventDefault()
         setBusy(true)
+        setError('')
         try {
           await field.submit({
             kind: 'beat',
@@ -74,6 +95,8 @@ export function Planner({
             revision,
           })
           done()
+        } catch (err) {
+          setError(err instanceof Error ? err.message : 'Could not save this beat. Try again.')
         } finally {
           setBusy(false)
         }
@@ -143,6 +166,18 @@ export function Planner({
           </div>
         </div>
       </details>
+      <details open>
+        <summary>{anchor ? 'Nearby outlets by priority' : 'Priority outlets in your territory'} ({suggestions.length})</summary>
+        <div className="planner-suggestions" tabIndex={0} role="region" aria-label="Suggested outlets">
+          <small>{anchor ? `Within 10 km straight-line of ${anchor.name}.` : 'Add a mapped stop to anchor nearby suggestions.'} Changes are applied when you save the beat.</small>
+          {!suggestions.length&&<p>No eligible suggestions for this day.</p>}
+          {suggestions.map(({shop,distance})=><div className="planner-suggestion" key={shop.code}>
+            <div><strong>{shop.name}</strong><small>{shop.reason} · {Math.round(shop.score)}/100
+              {distance!==null&&` · ${distance.toFixed(1)} km`}</small></div>
+            <button type="button" onClick={()=>add(shop.code)}>{fromDay(shop.code)?`Move from ${displayDate(fromDay(shop.code)!)}`:'Add to beat'}</button>
+          </div>)}
+        </div>
+      </details>
       <label>
         Add or move a stop
         <select value={code} onChange={(e) => setCode(e.target.value)}>
@@ -151,7 +186,7 @@ export function Planner({
             .filter((s) => s.eligible)
             .map((s) => (
               <option value={s.code} key={s.code}>
-                {s.name} · {s.code}
+                {s.name} · {s.territory || pack.rep.territory}
               </option>
             ))}
         </select>
@@ -159,11 +194,8 @@ export function Planner({
       {code && (
         <button
           type="button"
-          disabled={
-            from === date ||
-            (!!from && (from < pack.today || (from === pack.today && locked.has(code))))
-          }
-          onClick={add}
+          disabled={!canAdd(code, from)}
+          onClick={()=>add(code)}
         >
           {from === date
             ? 'Already on this beat'
@@ -172,18 +204,18 @@ export function Planner({
               : 'Add to beat'}
         </button>
       )}
-      <small>
+      <div className="planner-stops"><small>
         {list.length} stops · ~{list.length * 20} min at counters, plus travel{' '}
         {list.length > pack.capacity ? '· Over daily target' : ''}
       </small>
       {list.map((c, i) => (
-        <div className="row edit" key={c}>
-          <strong>
-            {i + 1}. {shops.get(c)?.name}
+        <div className="edit" key={c}>
+          <div className="edit-stop">
+            <strong>{i + 1}. {shops.get(c)?.name}</strong>
             <input
               type="time"
               disabled={date === pack.today && locked.has(c)}
-              aria-label={'Appointment ' + c}
+              aria-label={'Appointment for '+(shops.get(c)?.name||'outlet')}
               value={appointments[c] || ''}
               onChange={(e) => {
                 const next = { ...appointments }
@@ -192,7 +224,8 @@ export function Planner({
                 setAppointments(next)
               }}
             />
-          </strong>
+          </div>
+          <div className="edit-actions">
           <button type="button" aria-label="Move up" disabled={!i} onClick={() => reorder(i, -1)}>
             <ChevronUp />
           </button>
@@ -217,8 +250,20 @@ export function Planner({
           >
             <X />
           </button>
+          </div>
         </div>
       ))}
+      </div>
+      {!!pack.beat_history?.length&&<details><summary>Beat revision history</summary>
+        <div className="report-table-wrap"><table className="billing-table revision-table">
+          <thead><tr><th>Revision</th><th>Saved at</th><th>Reason</th><th>Previous stops</th><th>Revised stops</th></tr></thead>
+          <tbody>{pack.beat_history.map(r=>{
+            const names=(ids?:string[])=>ids===undefined?'Previous plan unavailable':ids.map(id=>shops.get(id)?.name||'Outlet name unavailable').join(' → ')||'No stops'
+            return <tr key={r.revision}><td>{r.revision}</td><td>{displayDate(r.at,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})}</td>
+              <td>{r.reason}</td><td>{names(r.before?.[date])}</td><td>{names(r.days[date])}</td></tr>
+          })}</tbody>
+        </table></div>
+      </details>}
       <input
         required
         maxLength={500}
@@ -227,6 +272,7 @@ export function Planner({
         value={reason}
         onChange={(e) => setReason(e.target.value)}
       />
+      {error&&<p role="alert">{error}</p>}
       <button
         className="primary"
         disabled={

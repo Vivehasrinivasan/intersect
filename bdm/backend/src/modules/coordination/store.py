@@ -49,24 +49,70 @@ class Cohort(Office):
     codes: Mapped[list] = mapped_column(JSON)
 
 
+class CoverRequest(Office):
+    __tablename__ = "cover_requests"
+    id: Mapped[str] = mapped_column(primary_key=True)
+    owner: Mapped[str] = mapped_column(index=True)
+    day: Mapped[str] = mapped_column(index=True)
+    requested: Mapped[list] = mapped_column(JSON)
+    outlets: Mapped[list] = mapped_column(JSON)
+    reason: Mapped[str]
+    created: Mapped[str]
+    state: Mapped[str]
+    revision: Mapped[int]
+    note: Mapped[str]
+    legacy_visit: Mapped[str] = mapped_column(default="")
+
+
+class RepLocation(Office):
+    __tablename__ = "cover_locations"
+    rep: Mapped[str] = mapped_column(primary_key=True)
+    captured: Mapped[str]
+    lat: Mapped[float]
+    lng: Mapped[float]
+    accuracy: Mapped[float]
+
+
 @lru_cache(maxsize=1)
 def office_engine():
     uri = settings.manager_database_url.get_secret_value()
     return postgres_engine(uri, "manager") if uri else None
 
 
-def history(db, rep=None):
+def history(db, rep=None, at=None):
     query = select(Update).order_by(Update.revision)
     if rep:
-        query = query.where((Update.rep == rep) | ((Update.category == "Cover") & (Update.owner == rep)))
+        relevant = select(Update.thread).where((Update.rep == rep) |
+                    ((Update.category == "Cover") & (Update.owner == rep)))
+        query = query.where(Update.thread.in_(relevant))
     threads = {}
     for item in db.scalars(query):
+        if at is not None and datetime.fromisoformat(item.at) > at:
+            continue
         messages = threads.get(item.thread, {}).get("messages", [])
         messages.append(dict(at=item.at, actor=item.actor, change=item.change, note=item.note))
         threads[item.thread] = dict(thread=item.thread, rep=item.rep, owner=item.owner, code=item.code,
             visit=item.visit, category=item.category, revision=item.revision, due=item.due,
             state=item.state, decision=item.decision, messages=messages)
-    return list(threads.values())
+    return [t for t in threads.values() if not rep or t["rep"] == rep or
+            (t["category"] == "Cover" and t["owner"] == rep)]
+
+
+def action_for(thread, source=None):
+    """Identify who has work to do without treating replies as new assignments."""
+    if thread["state"] in CLOSED:
+        return None
+    category = thread["category"]
+    for message in reversed(thread["messages"]):
+        if message["change"] in ("Return", "Request correction", "Request pin correction", "Dispute"):
+            return "BDM" if message["actor"] == "Manager" else "Manager"
+        if message["change"] == "Correct":
+            return "Manager"
+        if message["change"] in ("Reopen", "Assign", "Unresolved"):
+            break
+    if category == "Promise" and source:
+        return source.payload.get("assignee") or "Manager"
+    return "BDM" if category in ("Task", "Cover", "Master") else "Manager"
 
 
 def covered(items, rep, day):
@@ -88,13 +134,14 @@ def inbox(db, rep):
 
 
 CLOSED = {"Resolved", "Confirmed", "Cancelled"}
-DECISIONS = {"Accept exception", "Return", "Unresolved", "Request correction",
+DECISIONS = {"Accept exception", "Return", "Unresolved", "Request correction", "Request pin correction",
              "Accept order", "Reconcile", "Dispute"}
-FINISH = {"Resolve", "Accept exception", "Accept order", "Reconcile"}
+FINISH = {"Resolve", "Accept exception", "Accept order", "Reconcile", "Approve cover"}
 STATES = {"Acknowledge": "Acknowledged", "Start": "In progress", "Confirm": "Confirmed",
           "Cancel": "Cancelled", "Return": "Returned", "Request correction": "Returned",
+          "Request pin correction": "Returned",
           "Unresolved": "Unresolved", "Dispute": "Disputed", "Reopen": "Reopened",
-          "Correct": "In progress", "Assign": "Requested"}
+          "Correct": "In progress", "Assign": "Requested", "Decline cover": "Cancelled"}
 
 
 def replay(db, key, actor, payload):
@@ -105,8 +152,15 @@ def replay(db, key, actor, payload):
         return dict(revision=existing.revision, status=existing.state)
 
 
-def append(db, body, actor, key: UUID, *, initial=None, field=None):
+def command_data(body):
     payload = body.model_dump(mode="json")
+    if payload.get("cover_rep") is None:
+        payload.pop("cover_rep", None)
+    return payload
+
+
+def append(db, body, actor, key: UUID, *, initial=None, field=None, commit=True):
+    payload = command_data(body)
     previous = replay(db, key, actor, payload)
     if previous:
         return previous
@@ -114,6 +168,8 @@ def append(db, body, actor, key: UUID, *, initial=None, field=None):
                      .order_by(Update.revision.desc()).limit(1))
     if last and actor != "Manager" and last.rep != actor:
         raise HTTPException(403, "This task belongs to another BDM")
+    if last and last.category == "Cover" and last.visit:
+        raise HTTPException(409, "Manage this assignment in Temporary cover")
     if not last and not initial:
         raise HTTPException(403, "Unknown action")
     if body.revision != (last.revision if last else 0):
@@ -135,6 +191,9 @@ def append(db, body, actor, key: UUID, *, initial=None, field=None):
         raise HTTPException(409, "Assignment already exists")
     fields = {k: getattr(last, k) if last else initial[k]
               for k in ("rep", "owner", "code", "visit", "category", "due", "decision")}
+    if fields["category"] == "Cover request" and change != "Reply":
+        if actor != "Manager" or change not in ("Approve cover", "Decline cover"):
+            raise HTTPException(403, "Only the manager can decide a cover request")
     if actor != "Manager" and change == "Resolve" and fields["category"] not in ("Task", "Cover", "Master"):
         from ...shared.database import Event
         source = field.get(Event, (actor, fields["visit"])) if field and fields["category"] == "Promise" else None
@@ -142,13 +201,18 @@ def append(db, body, actor, key: UUID, *, initial=None, field=None):
             raise HTTPException(403, "A manager must decide this action")
     if actor == "Manager" and body.due:
         fields["due"] = body.due.isoformat()
-    if change in DECISIONS or change == "Reopen":
+    if change in DECISIONS or change in ("Reopen", "Approve cover", "Decline cover"):
         fields["decision"] = change
-    state = "Resolved" if change in FINISH else STATES.get(change, state)
+    if change in FINISH:
+        state = "Resolved"
+    elif change != "Acknowledge" or state in ("Requested", "Reopened"):
+        state = STATES.get(change, state)
     item = Update(**fields, thread=body.thread, id=str(key), revision=body.revision + 1,
                   at=datetime.now(IST).isoformat(), note=body.note, actor=actor, command=payload,
                   state=state, change=change)
     db.add(item)
+    if not commit:
+        return dict(revision=body.revision + 1, status=state)
     try:
         db.commit()
     except IntegrityError:

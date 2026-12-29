@@ -2,6 +2,8 @@
 
 Intersect helps a Tamil Nadu iPhone distributor decide which stores need attention, run useful visits, and follow through on what was agreed. It gives each field rep a phone-first workspace and gives the regional manager a dashboard and a shared queue for decisions.
 
+Taking over the project? Start with the [engineering handoff](docs/handoff/README.md), [knowledge graph](docs/handoff/KNOWLEDGE_GRAPH.md) and [delivery plan](docs/handoff/PLAN.md).
+
 ## The original problem
 
 The distributor had roughly 800 retail outlets on its books, around 290 buying in a typical month, and 12 reps covering their own territories. At each counter, a rep needs to review the shop's purchases, find out what's holding it back, agree on support, discuss collection and capture the next order. The checklist changes with the outlet type and stays at five prompts or fewer.
@@ -35,7 +37,7 @@ flowchart LR
 
 1. Select a name at the local sign-in page. Open the weekly beat to see the proposed stops, why they were picked, and what needs to be adjusted for appointments, leave or travel.
 2. Before a stop, open the outlet card for the billing comparison, previous visit, contact details, directions and outstanding work. Open the week's field pack while connected to prepare for weak reception.
-3. At the shop, select the outlet, capture available location and scan its registered card when possible. Record an owner or staff conversation, an attempt such as a closed shop, or a remote follow-up. The conversation form covers the billing review, blocker, support, collection and next order.
+3. At the shop, select the outlet, capture available location and scan its registered card when possible. Record an owner or staff conversation, an attempt such as a closed shop, or a remote follow-up. For a conversation, select the previous and current purchase dates and write what changed, then record the blocker, support, collection and next order.
 4. Save the result and any promised next step. The device queues offline submissions and sends them when connected. Use **Sync status** to distinguish work still on the device from work the server received.
 5. Open **Follow-ups → Manager inbox** to see assignments and replies, acknowledge a request, provide clarification, or confirm that the outlet received the promised follow-up. See the [BDM walkthrough](bdm/README.md).
 
@@ -52,8 +54,14 @@ The proposed beat uses eligible, mapped outlets, with six stops per day by defau
 | **Needs action** | Work through disputes, overdue tasks and evidence reviews. Assign a missed biller or a declining account to a BDM with a due date. |
 | **Daily beats** | Compare planned stops with edits, skips, attempts and conversations. See which BDM actually visited and arrange one-day cover if needed. |
 | **Coverage** | See distinct outlets reached through supported or accepted conversations. Compare with the eligible outlet list and drill down to missed outlets. |
-| **Visits** | Review weak or conflicting evidence, adjacent counters, overlapping times and late uploads. Accept an exception with a reason, request clarification or leave the case unresolved. |
+| **Visits** | Open a submission to read the visit report, including the BDM's purchase comparison dates and notes. Review weak or conflicting evidence, adjacent counters, overlapping times and late uploads. Accept an exception with a reason, request clarification or leave the case unresolved. |
 | **Commercial** | Review requested orders and reported or promised collections. Record decisions and external references when the order or ledger is handled. |
+| **Needs action → Temporary cover** | Review dated multi-outlet requests, compare nearby BDMs and their weekly beats, then assign or transfer individual outlets or groups. |
+| **Monthly summary** | Review each visit, including repeat visits and cover visits, and see which cover outlets were assigned or completed during the selected month. |
+
+From **My beat**, a BDM uses **Request cover** to select outlets, a date and a reason. Approved outlets appear under **Outlets → Temporary** for the covering BDM after sync. The requester sees the decision and covering BDMs under **Cover → My requests**. The permanent owner stays in the outlet master, and each visit keeps the BDM who recorded it. An owner or staff conversation locks that outlet against later transfer.
+
+After **Sync status → Sync now**, a BDM can share a one-time approximate location for cover planning. Managers see an estimated straight-line distance and the location's age when both a recent location and an outlet pin are available. The manager can assign by territory and workload when distance is unavailable. Location permission and upload are separate from visit sync.
 
 Both workspaces use the same territory ranking logic. The manager's dashboard uses distinct outlet codes for coverage so repeat submissions cannot inflate the tally. It freezes today's eligible cohort at first view and labels older dates estimated when no cohort was saved. Evidence flags are review leads. A stable hash selects roughly 5% of ordinary supported visits for spot checks. The dashboard shows when each BDM last requested a field pack. Work queued offline becomes visible after sync. [Manager walkthrough and reporting definitions](manager/README.md)
 

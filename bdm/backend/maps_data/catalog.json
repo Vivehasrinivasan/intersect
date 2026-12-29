@@ -1,0 +1,124 @@
+{
+  "packs": {
+    "karur": {
+      "territory": "Karur",
+      "bbox": [
+        77.99373,
+        10.87596,
+        78.16082,
+        11.04387
+      ],
+      "graph_bytes": 3413994
+    },
+    "madurai": {
+      "territory": "Madurai",
+      "bbox": [
+        78.03535,
+        9.84069,
+        78.20282,
+        10.00767
+      ],
+      "graph_bytes": 9488662
+    },
+    "chennai": {
+      "territory": "Chennai",
+      "bbox": [
+        80.18752,
+        12.99847,
+        80.35537,
+        13.16696
+      ],
+      "graph_bytes": 14966716
+    },
+    "coimbatore": {
+      "territory": "Coimbatore",
+      "bbox": [
+        76.87096,
+        10.93373,
+        77.03766,
+        11.10011
+      ],
+      "graph_bytes": 12887482
+    },
+    "dindigul": {
+      "territory": "Dindigul",
+      "bbox": [
+        77.88478,
+        10.27874,
+        78.04886,
+        10.44146
+      ],
+      "graph_bytes": 7225194
+    },
+    "erode": {
+      "territory": "Erode",
+      "bbox": [
+        77.63718,
+        11.25611,
+        77.80212,
+        11.42157
+      ],
+      "graph_bytes": 8448215
+    },
+    "salem": {
+      "territory": "Salem",
+      "bbox": [
+        78.06127,
+        11.58039,
+        78.23068,
+        11.749
+      ],
+      "graph_bytes": 6991343
+    },
+    "thanjavur": {
+      "territory": "Thanjavur",
+      "bbox": [
+        79.05388,
+        10.70368,
+        79.21606,
+        10.87186
+      ],
+      "graph_bytes": 5433128
+    },
+    "tirunelveli": {
+      "territory": "Tirunelveli",
+      "bbox": [
+        77.67217,
+        8.6291,
+        77.84113,
+        8.79795
+      ],
+      "graph_bytes": 4481920
+    },
+    "tirupur": {
+      "territory": "Tirupur",
+      "bbox": [
+        77.25679,
+        11.0246,
+        77.42578,
+        11.19307
+      ],
+      "graph_bytes": 7390670
+    },
+    "trichy": {
+      "territory": "Trichy",
+      "bbox": [
+        78.61987,
+        10.70711,
+        78.78667,
+        10.87411
+      ],
+      "graph_bytes": 9221834
+    },
+    "vellore": {
+      "territory": "Vellore",
+      "bbox": [
+        79.0496,
+        12.83305,
+        79.21529,
+        13.00094
+      ],
+      "graph_bytes": 4342850
+    }
+  }
+}

@@ -10,6 +10,8 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from . import config
 from .overview.routes import router as overview
 from .actions.routes import router as actions
+from .actions.cover_routes import router as cover
+from .visits.evidence import router as evidence
 from src.modules.auth.password import matches
 
 
@@ -67,7 +69,7 @@ def create_app(*, local=False):
         request.session.clear()
         return {"ok": True}
 
-    for router in (overview, actions):
+    for router in (overview, actions, cover, evidence):
         app.include_router(router, prefix="/api", dependencies=[Depends(authenticated)])
     dist = config.ROOT.parent / "frontend/dist"
     if dist.is_dir():

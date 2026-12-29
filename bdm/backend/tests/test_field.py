@@ -60,7 +60,9 @@ def test_territory_and_retry(client):
     assert first.status_code == 200
     assert first.json()["result"]["status"] == "Needs review"
     assert first.json() == client.post("/api/sync", json=body).json()
-    assert len(client.get("/api/field-pack").json()["events"]) == 1
+    events = client.get("/api/field-pack").json()["events"]
+    assert len(events) == 1
+    assert "review_previous" not in events[0]["data"] and "review_current" not in events[0]["data"]
     body["data"]["review"] = "Changed"
     assert client.post("/api/sync", json=body).status_code == 409
     body["id"] = str(uuid4())
@@ -71,14 +73,26 @@ def test_territory_and_retry(client):
 def test_card_mismatch_and_ambiguity(client, monkeypatch):
     pack = client.get("/api/field-pack").json()
     shared = next(s for s in pack["shops"] if s["shared"])
+    other = next(s for s in pack["shops"] if s["code"] != shared["code"])
     monkeypatch.setattr(settings, "shop_cards", {shared["code"]: "correct", "other": "wrong"})
     data = conversation(shared)
     data["fix"] = dict(lat=shared["pin"][0], lng=shared["pin"][1], accuracy=4, captured=data["started"])
     data["card"] = "wrong"
-    assert client.post("/api/sync", json=command(data)).status_code == 409
+    mismatch = client.post("/api/sync", json=command(data))
+    assert mismatch.status_code == 200
+    assert mismatch.headers.get("X-Visit-Auto-Cancelled") == "1"
+    assert mismatch.json()["result"]["status"] == "Auto-cancelled"
+    assert mismatch.json()["result"]["cancelled"] is True
+    assert mismatch.json()["result"]["card"] == "Mismatch"
     data["card"] = "correct"
     result = client.post("/api/sync", json=command(data)).json()["result"]
     assert result["ambiguous"] and result["status"] == "Needs review"
+    monkeypatch.setattr(settings, "shop_cards", {})
+    data["card"] = other["code"]
+    wrong_code = client.post("/api/sync", json=command(data))
+    assert wrong_code.status_code == 200
+    assert wrong_code.headers.get("X-Visit-Auto-Cancelled") == "1"
+    assert wrong_code.json()["result"]["status"] == "Auto-cancelled"
 
 
 def test_appointments_and_revision(client):

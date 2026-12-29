@@ -13,9 +13,10 @@ class Action(BaseModel):
     code: str
     rep: str
     visit: str = ""
-    category: Literal["Review", "Promise", "Task", "Master", "Order", "Collection", "Cover"]
+    category: Literal["Review", "Promise", "Task", "Master", "Order", "Collection", "Cover", "Cover request"]
     change: Literal["Assign", "Acknowledge", "Start", "Reply", "Return", "Resolve", "Confirm",
                     "Reopen", "Cancel", "Accept exception", "Unresolved", "Request correction",
-                    "Accept order", "Reconcile", "Dispute"]
+                    "Request pin correction", "Accept order", "Reconcile", "Dispute", "Approve cover", "Decline cover"]
     note: str = Field(min_length=1, max_length=500)
     due: date | None = None
+    cover_rep: str | None = None

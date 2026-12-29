@@ -19,7 +19,9 @@ def stage():
     for folder in ("frontend/public", "frontend/src", "backend/office"):
         copytree(ROOT / folder, target / folder, ignore=ignore_patterns("__pycache__", ".env*", "*.csv", "*.db*"))
     for file in ("shared/config.py", "shared/database.py", "modules/coordination/store.py",
-                 "modules/planning/service.py", "modules/auth/password.py"):
+                 "modules/coordination/cover.py", "modules/planning/service.py", "modules/planning/routes.py",
+                 "modules/auth/password.py", "modules/auth/routes.py", "modules/visits/schema.py",
+                 "modules/visits/location.py"):
         dest = target / "backend/src" / file
         dest.parent.mkdir(parents=True, exist_ok=True)
         copy2(FIELD / file, dest)
