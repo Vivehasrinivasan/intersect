@@ -4,6 +4,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import SQLAlchemyError
+from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
@@ -29,6 +30,7 @@ def create_app(*, local=False):
     if not local and (len(config.SECRET) < 32 or (not passwordless and not config.PASSWORD)):
         raise RuntimeError("Configure MANAGER_SESSION_SECRET and MANAGER_PASSWORD_HASH")
     app = FastAPI(title="Intersect Manager", docs_url=None, redoc_url=None, openapi_url=None)
+    app.add_middleware(GZipMiddleware, minimum_size=1024)
     app.add_middleware(SessionMiddleware, secret_key=token_urlsafe(48) if local else config.SECRET,
                        session_cookie="beatline_manager_local" if local else "beatline_manager",
                        max_age=43200, same_site="strict", https_only=True)

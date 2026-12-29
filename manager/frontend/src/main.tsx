@@ -64,6 +64,7 @@ function Dashboard({account}:{account:Account}){
   const seq=useRef(0)
   const pendingOverview=useRef<{day:string;id:number;request:Promise<boolean>}|null>(null)
   const hasOverview=useRef(false)
+  const conversationVersion=useRef<number|undefined>(undefined)
   const syncChips=useCallback(()=>{
     const el=chipsRef.current
     if(!el){setChipScroll({left:false,right:false});return}
@@ -86,7 +87,11 @@ function Dashboard({account}:{account:Account}){
     const request=(async()=>{
       try{
         const next=await api<Overview>('overview'+(day?'?day='+day:''))
-        if(seq.current===id){hasOverview.current=true;set(next);fail('');return true}
+        if(seq.current===id){
+          hasOverview.current=true
+          conversationVersion.current=next.conversationVersion
+          set(next);fail('');return true
+        }
       }catch(err){
         if(seq.current===id&&showFailure)fail(err instanceof DOMException&&err.name==='TimeoutError'
           ?'The workspace took too long to load. Select Refresh dashboard to try again.'
@@ -115,13 +120,12 @@ function Dashboard({account}:{account:Account}){
     const timer=setInterval(refresh,index===0?15000:60000)
     let closed=false
     let checking=false
-    let previous:number|undefined
     const chatTimer=setInterval(async()=>{
       if(checking||document.hidden||!navigator.onLine||!hasOverview.current||pendingOverview.current)return
       checking=true
       try {
         const {version}=await api<{version:number}>('conversation-version')
-        if(!closed&&version!==previous&&await load(true))previous=version
+        if(!closed&&version!==conversationVersion.current&&!pendingOverview.current)await load(true)
       }catch{ /* The next check or dashboard refresh retries. */ }
       finally{checking=false}
     },4000)

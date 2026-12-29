@@ -8,7 +8,7 @@ from pathlib import Path
 from secrets import token_hex, token_urlsafe
 
 import uvicorn
-from dotenv import dotenv_values, set_key
+from dotenv import set_key
 from pydantic import SecretStr
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from src.modules.auth.password import encode
 from src.shared.config import ROOT, settings
-from src.shared.database import Rep, engine
+from src.shared.database import Rep, database, engine, postgres_engine
 
 
 def save_passwords(codes):
@@ -68,9 +68,16 @@ if __name__ == "__main__":
         raise SystemExit(f"Unable to check the BDM assignment ({type(error).__name__}).") from None
 
     from src.application import create_app
-    if not settings.manager_database_url.get_secret_value():
-        office = ROOT.parents[1] / "manager/backend/.env"
-        settings.manager_database_url = SecretStr(dotenv_values(office).get("DATABASE_URL") or "")
+    settings._pool_local_connections = True
+    field_engine = postgres_engine(engine.url, "bdm", pooled=True)
+    app = create_app(local_accounts=True)
 
-    LocalServer(uvicorn.Config(create_app(local_accounts=True), host="127.0.0.1", port=8078,
-                               proxy_headers=False)).run()
+    def field_session():
+        with Session(field_engine) as session:
+            yield session
+
+    app.dependency_overrides[database] = field_session
+    try:
+        LocalServer(uvicorn.Config(app, host="127.0.0.1", port=8078, proxy_headers=False)).run()
+    finally:
+        field_engine.dispose()

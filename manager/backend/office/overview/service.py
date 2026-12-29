@@ -12,8 +12,8 @@ from src.modules.planning.service import prioritize, calendar
 from src.modules.planning.routes import beat_revisions
 from src.modules.visits.location import public_result
 from src.modules.coordination.cover import covered_month_codes
-from src.modules.coordination.store import (amended, history, is_survey, source_thread, survey_archived,
-                                            thread_status, visit_corrections, Cohort, CoverRequest, Pulse)
+from src.modules.coordination.store import (amended, collect_correction, history_rows, is_survey, project_history,
+                                            source_thread, survey_archived, thread_status, Cohort, CoverRequest, Pulse)
 
 
 def local_day(stamp):
@@ -164,10 +164,16 @@ def overview(field, office, target):
         if key in visits:
             visits[key]["data"].update({k: event.payload[k] for k in ("review", "blocker", "questions")})
             visits[key]["notes_updated"] = event.received
-    threads = combine(events, visits, outlets, history(office), resolved)
+    updates = list(history_rows(office))
+    version = sum(update.category not in ("Cover", "Cover request") for update in updates)
+    threads = combine(events, visits, outlets, project_history(updates), resolved)
     archives = {(t["rep"], t["visit"]) for t in threads if t["category"] == "Survey" and t["archived"]}
     flag_repeat_surveys(events, visits, archives, today)
-    for key, change in visit_corrections(office).items():
+    corrections = {}
+    amended_rows = (update for update in updates if update.change == "Correct")
+    for update in sorted(amended_rows, key=lambda row: (row.at, row.revision)):
+        collect_correction(corrections, update)
+    for key, change in corrections.items():
         if key in visits:
             row = visits[key]
             row["data"] = amended(row["data"], change, row.get("notes_updated", ""))
@@ -223,4 +229,5 @@ def overview(field, office, target):
                      for r in beat_revisions(edits)]))
     pending = office.scalar(select(func.count()).select_from(CoverRequest).where(CoverRequest.state == "Pending"))
     return dict(today=today, day=day, synced=now.isoformat(), reps=team, shops=shops, pendingCover=pending,
+                conversationVersion=version,
                 visits=list(visits.values())[::-1], threads=threads, cohort=codes, frozen=frozen)

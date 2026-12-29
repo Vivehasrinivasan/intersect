@@ -40,7 +40,7 @@ export type Thread = {
 }
 export type Overview = {
   today:string; day:string; synced:string; cohort:string[]; frozen:boolean
-  pendingCover:number
+  pendingCover:number; conversationVersion:number
   shops:Shop[]; reps:Rep[]; visits:Visit[]; threads:Thread[]
 }
 export type Person = Pick<Rep,'code'|'name'|'territory'>

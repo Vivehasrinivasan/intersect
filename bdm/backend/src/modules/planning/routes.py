@@ -1,4 +1,5 @@
 from datetime import date, datetime, timedelta
+import logging
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
@@ -10,11 +11,12 @@ from ..auth.routes import current_rep
 from ..visits.schema import Beat
 from ..visits.location import public_result
 from .service import prioritize, propose, eligible
-from ..coordination.store import (CoverRequest, amended, archived_surveys, office_engine, inbox, covered,
-                                  field_categories, source_thread, thread_status, visit_corrections)
+from ..coordination.store import (CoverRequest, amended, office_engine, history, covered, field_visit_adjustments,
+                                  field_categories, record_pulse, source_thread, thread_status)
 from ..coordination.cover import active_cover, cover_threads, covered_month_codes, field_cover_progress, request_view
 
 router = APIRouter()
+logger = logging.getLogger("uvicorn.error")
 
 
 def minutes(clock):
@@ -94,9 +96,9 @@ def validate_plan(db, rep, beat):
     if not set(codes) <= allowed:
         raise HTTPException(403, "Check assigned outlets and account status")
     try:
-        if office_engine():
-            with Session(office_engine()) as office:
-                excluded = covered_month_codes(inbox(office, rep), rep)
+        if connection := office_engine():
+            with Session(connection) as office:
+                excluded = covered_month_codes(history(office, rep), rep)
             for day, stops in beat.days.items():
                 blocked = excluded.get(day.isoformat()[:7], set())
                 if any(code in blocked for code in stops):
@@ -113,38 +115,58 @@ def validate_plan(db, rep, beat):
     return {"revision": beat.revision + 1, "baseline": baseline}
 
 
+def temporary_shops(db, slots, rep, today):
+    upcoming = {}
+    for (_, code), slot in sorted(slots.items()):
+        if active_cover(slot) and slot["rep"] == rep and slot["owner"] != rep and slot["due"] >= today.isoformat():
+            upcoming.setdefault(code, []).append(slot["due"])
+    if not upcoming:
+        return []
+    return [dict(s.data, cover=True, cover_day=upcoming[s.code][0], cover_days=upcoming[s.code],
+                 territory=owner.territory, primary_name=owner.name)
+            for s, owner in db.execute(select(Outlet, Rep).join(Rep, Outlet.rep == Rep.code)
+                                       .where(Outlet.code.in_(upcoming)))
+            if s.rep != rep and all(slots[day, s.code]["owner"] == s.rep for day in upcoming[s.code])]
+
+
 @router.get("/field-pack")
 def pack(week: date | None = None, rep: Rep = Depends(current_rep), db: Session = Depends(database)):
     today = datetime.now(IST).date()
     monday = week or today
     monday -= timedelta(days=monday.weekday())
     shops = [dict(s.data, territory=rep.territory) for s in db.scalars(select(Outlet).where(Outlet.rep == rep.code))]
-    threads, requests, corrections, archives, manager_issue = [], [], {}, set(), False
+    threads, requests, extra, corrections, archives = [], [], [], {}, set()
+    manager_issue = False
     try:
-        if office_engine():
-            with Session(office_engine()) as office:
-                threads = inbox(office, rep.code)
+        connection = office_engine()
+    except RuntimeError:
+        connection = None
+        logger.warning("BDM manager inbox connection is misconfigured.")
+    if connection is None:
+        manager_issue, slots = True, {}
+    else:
+        with Session(connection) as office:
+            try:
+                threads = history(office, rep.code)
                 requests = list(office.scalars(select(CoverRequest).where(CoverRequest.owner == rep.code)
                                               .order_by(CoverRequest.created.desc())))
-                corrections = visit_corrections(office, rep=rep.code)
-                archives = archived_surveys(office, rep=rep.code)
-        else:
-            manager_issue = True
-    except (SQLAlchemyError, RuntimeError):
-        manager_issue = True
-    slots = cover_threads(threads)
-    upcoming = {}
-    for (_, code), slot in sorted(slots.items()):
-        if active_cover(slot) and slot["rep"] == rep.code and slot["owner"] != rep.code and slot["due"] >= today.isoformat():
-            upcoming.setdefault(code, []).append(slot["due"])
-    temporary = set(upcoming)
-    extra = []
-    if temporary:
-        extra = [dict(s.data, cover=True, cover_day=upcoming[s.code][0], cover_days=upcoming[s.code],
-                      territory=owner.territory, primary_name=owner.name)
-                 for s, owner in db.execute(select(Outlet, Rep).join(Rep, Outlet.rep == Rep.code)
-                                           .where(Outlet.code.in_(temporary)))
-                 if s.rep != rep.code and all(slots[day, s.code]["owner"] == s.rep for day in upcoming[s.code])]
+            except SQLAlchemyError as error:
+                threads = []
+                manager_issue = True
+                logger.warning("BDM manager inbox read failed (%s).", type(error).__name__)
+            slots = cover_threads(threads)
+            if not manager_issue:
+                extra = temporary_shops(db, slots, rep.code, today)
+                try:
+                    corrections, archives = field_visit_adjustments(office, rep.code, {s["code"] for s in shops + extra})
+                except SQLAlchemyError as error:
+                    manager_issue = True
+                    logger.warning("BDM manager survey updates could not be read (%s).", type(error).__name__)
+                else:
+                    try:
+                        record_pulse(office, rep.code)
+                    except SQLAlchemyError as error:
+                        logger.warning("BDM field refresh status could not be recorded (%s).", type(error).__name__)
     reviewed = {t["visit"] for t in threads if t["category"] == "Review" and
                 t["decision"] == "Accept exception" and t["state"] in ("Resolved", "Confirmed")}
     under_review = {t["visit"] for t in threads if t["category"] == "Review" and t["decision"]}
@@ -263,13 +285,6 @@ def pack(week: date | None = None, rep: Rep = Depends(current_rep), db: Session 
         completed = {code: progress[row.day, code, row.id] for code in row.outlets + row.requested
                      if (row.day, code, row.id) in progress}
         cover_requests.append(request_view(row, slots, request_shops, directory, completed))
-    if not manager_issue and visible:
-        try:
-            with Session(office_engine()) as office:
-                corrections.update(visit_corrections(office, codes=visible))
-                archives.update(archived_surveys(office, codes=visible))
-        except (SQLAlchemyError, RuntimeError):
-            manager_issue = True
     return dict(rep=dict(code=rep.code, name=rep.name, territory=rep.territory),
                 threads=threads, managerIssue=manager_issue,
                 cover_requests=cover_requests,

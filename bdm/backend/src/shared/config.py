@@ -2,7 +2,7 @@ import os
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from pydantic import Field, SecretStr
+from pydantic import Field, PrivateAttr, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -11,6 +11,7 @@ IST = ZoneInfo("Asia/Kolkata")
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=ROOT / ".env", extra="ignore", hide_input_in_errors=True)
+    _pool_local_connections: bool = PrivateAttr(default=False)
     database_url: SecretStr = SecretStr("")
     manager_database_url: SecretStr = SecretStr("")
     session_secret: SecretStr = SecretStr("")

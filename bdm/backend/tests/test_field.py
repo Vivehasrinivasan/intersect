@@ -3,7 +3,9 @@ from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
 from sqlalchemy import create_engine
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from main import app
@@ -13,8 +15,18 @@ from src.shared.database import Base, database
 from src.modules.outlets.importer import load
 from src.modules.planning.service import calendar, sequence
 from src.modules.auth.password import encode
+from src.modules.coordination import store
+from src.modules.planning import routes as planning
 
 TEST_PASSWORD = "local test credential"
+
+
+@pytest.fixture(autouse=True)
+def local_manager_config(tmp_path, monkeypatch):
+    monkeypatch.setattr(store, "LOCAL_MANAGER_ENV", tmp_path / "manager.env")
+    store.office_engine.cache_clear()
+    yield store.LOCAL_MANAGER_ENV
+    store.office_engine.cache_clear()
 
 
 @pytest.fixture
@@ -120,6 +132,36 @@ def test_validation(client):
 def test_small_routes_and_dates():
     assert sequence([]) == []
     assert calendar("2027-01")[0] == "2026-08"
+
+
+def test_manager_connection_uses_sibling_env_when_unset(local_manager_config, monkeypatch):
+    assert store.office_engine() is None
+    local_manager_config.write_text("DATABASE_URL=postgresql://local-manager.invalid/manager\n")
+    store.office_engine.cache_clear()
+    assert store.office_engine().url.host == "local-manager.invalid"
+    monkeypatch.setattr(settings, "manager_database_url", SecretStr("postgresql://explicit.invalid/manager"))
+    store.office_engine.cache_clear()
+    assert store.office_engine().url.host == "explicit.invalid"
+
+
+def test_field_stays_available_during_manager_database_failure(client, tmp_path, monkeypatch):
+    engine = create_engine(f"sqlite:///{tmp_path / 'manager.db'}")
+    store.Office.metadata.create_all(engine)
+    monkeypatch.setattr(planning, "office_engine", lambda: engine)
+
+    def unavailable(*_args):
+        raise OperationalError(None, None, OSError("Unavailable"))
+
+    with monkeypatch.context() as failed_inbox:
+        failed_inbox.setattr(planning, "history", unavailable)
+        pack = client.get("/api/field-pack").json()
+        assert pack["managerIssue"] and not pack["cover_requests"]
+        assert client.post("/api/sync", json=command(conversation(pack["shops"][0]))).is_success
+
+    monkeypatch.setattr(planning, "record_pulse", unavailable)
+    restored = client.get("/api/field-pack").json()
+    assert not restored["managerIssue"] and len(restored["events"]) == 1
+    engine.dispose()
 
 
 def test_local_account_picker_and_logout(client):

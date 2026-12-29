@@ -412,7 +412,7 @@ function Workspace({ field: f, pack: p }: { field: Field; pack: Pack }) {
             {tab===0&&<button className="primary" onClick={() => schedule()} disabled={day < p.today}><Plus/>Add stop</button>}
           </div>}
         </div>
-        {p.managerIssue && <p className="alert">Manager inbox unavailable. Refresh before checking cover.</p>}
+        {p.managerIssue && <p className="alert" role="status">Manager updates are temporarily unavailable. You can still use your beat. Intersect will retry automatically.</p>}
         {tab!==3&&cover.latest&&<button className="alert" onClick={()=>{setCoverView(cover.latest!.tab);go(3)}}>
           <span>{cover.latest.message}
             {cover.unread>1&&` · ${cover.unread-1} more`}</span><ArrowRight/>

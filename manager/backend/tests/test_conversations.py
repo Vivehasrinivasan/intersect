@@ -59,6 +59,7 @@ def test_structured_correction_round_trip(pair, category, decision, correction, 
     assert manager.get("/api/conversation-version").json()["version"] == before + 3
 
     updated = manager.get("/api/overview").json()
+    assert updated["conversationVersion"] == before + 3
     row = next(v for v in updated["visits"] if v["id"] == event["id"])
     assert row["data"][key] == expected
     assert row["evidence"]["status"] == "Needs review"

@@ -14,23 +14,17 @@ class Server(uvicorn.Server):
 if __name__ == "__main__":
     startup_check = "manager configuration"
     try:
-        from sqlalchemy import select
         from sqlalchemy.orm import Session
         from office.database import prepare, config, office_db, office_engine
         from office.application import create_app
-        from src.shared.database import Rep, database, engine, postgres_engine
+        from src.shared.database import database, engine, postgres_engine
 
         if not (config.ROOT.parent / "frontend/dist/index.html").exists():
             raise SystemExit("Build the manager frontend first.")
-        startup_check = "BDM database access"
-        print("Checking the BDM database connection...", flush=True)
+        startup_check = "BDM database configuration"
         field_engine = postgres_engine(engine.url, "bdm", pooled=True)
-        with field_engine.connect() as connection:
-            connection.execute(select(Rep.code).limit(1))
-        startup_check = "Manager database access"
-        print("Checking the Manager database connection...", flush=True)
+        startup_check = "Manager database configuration"
         manager_engine = postgres_engine(office_engine().url, "manager", pooled=True)
-        prepare(field_engine, manager_engine)
         startup_check = "Manager application"
         app = create_app(local=True)
     except Exception as exc:
@@ -39,7 +33,17 @@ if __name__ == "__main__":
         with Session(field_engine) as session:
             yield session
 
+    schema_lock = threading.Lock()
+    schema_ready = threading.Event()
+
     def manager_session():
+        # Serve the web app even if Neon is unavailable. A failed schema check is
+        # retried on the next workspace request, while concurrent requests share it.
+        if not schema_ready.is_set():
+            with schema_lock:
+                if not schema_ready.is_set():
+                    prepare(field_engine, manager_engine)
+                    schema_ready.set()
         with Session(manager_engine) as session:
             yield session
 

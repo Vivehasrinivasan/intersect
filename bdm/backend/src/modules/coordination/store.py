@@ -3,13 +3,16 @@ from datetime import datetime, timedelta
 from functools import lru_cache
 from uuid import UUID
 
+from dotenv import dotenv_values
 from fastapi import HTTPException
-from sqlalchemy import JSON, func, select, text, UniqueConstraint
+from sqlalchemy import JSON, func, or_, select, text, UniqueConstraint
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, Session
 
-from ...shared.config import settings, IST
+from ...shared.config import settings, IST, ROOT
 from ...shared.database import Event, postgres_engine
+
+LOCAL_MANAGER_ENV = ROOT.parents[1] / "manager/backend/.env"
 
 
 class Office(DeclarativeBase):
@@ -76,10 +79,12 @@ class RepLocation(Office):
 @lru_cache(maxsize=1)
 def office_engine():
     uri = settings.manager_database_url.get_secret_value()
-    return postgres_engine(uri, "manager") if uri else None
+    if not uri:
+        uri = dotenv_values(LOCAL_MANAGER_ENV).get("DATABASE_URL")
+    return postgres_engine(uri, "manager", pooled=settings._pool_local_connections) if uri else None
 
 
-def history(db, rep=None, at=None, *, thread=None):
+def history_rows(db, rep=None, thread=None):
     query = select(Update).order_by(Update.revision)
     if rep:
         relevant = select(Update.thread).where((Update.rep == rep) |
@@ -87,8 +92,16 @@ def history(db, rep=None, at=None, *, thread=None):
         query = query.where(Update.thread.in_(relevant))
     if thread:
         query = query.where(Update.thread == thread)
+    return db.scalars(query)
+
+
+def history(db, rep=None, at=None, *, thread=None):
+    return project_history(history_rows(db, rep, thread), rep, at)
+
+
+def project_history(rows, rep=None, at=None):
     threads = {}
-    for item in db.scalars(query):
+    for item in rows:
         if at is not None and datetime.fromisoformat(item.at) > at:
             continue
         messages = threads.get(item.thread, {}).get("messages", [])
@@ -228,19 +241,28 @@ def conversation_version(db, rep=None):
     return db.scalar(query)
 
 
-def visit_corrections(db, *, rep=None, codes=None):
-    """Read only structured amendments. Original visit evidence stays in the field database."""
-    query = select(Update).where(Update.change == "Correct").order_by(Update.at, Update.revision)
-    if rep:
-        query = query.where(Update.rep == rep)
-    if codes is not None:
-        query = query.where(Update.code.in_(codes))
-    changes = {}
+def collect_correction(changes, item):
+    if correction := item.command.get("correction"):
+        fields = {key: (value, item.at) for key, value in correction.items() if key != "kind"}
+        changes.setdefault((item.rep, item.visit), {}).update(fields)
+
+
+def field_visit_adjustments(db, rep, visible):
+    query = select(Update).where(
+        or_(Update.rep == rep, Update.code.in_(visible)),
+        or_(Update.change == "Correct", (Update.category == "Survey") &
+            Update.change.in_(("Archive survey", "Restore survey"))),
+    ).order_by(Update.at, Update.revision)
+    changes, archives = {}, {}
     for item in db.scalars(query):
-        if correction := item.command.get("correction"):
-            fields = {key: (value, item.at) for key, value in correction.items() if key != "kind"}
-            changes.setdefault((item.rep, item.visit), {}).update(fields)
-    return changes
+        if item.change == "Correct":
+            collect_correction(changes, item)
+        else:
+            key = (item.rep, item.visit)
+            previous = archives.get(key)
+            if previous is None or item.revision > previous.revision:
+                archives[key] = item
+    return changes, {key for key, item in archives.items() if item.change == "Archive survey"}
 
 
 def amended(data, changes, notes_at=""):
@@ -255,7 +277,7 @@ def covered(items, rep, day):
             and t["state"] not in ("Cancelled", "Confirmed", "Resolved")}
 
 
-def inbox(db, rep):
+def record_pulse(db, rep):
     now = datetime.now(IST)
     pulse = db.get(Pulse, rep)
     if not pulse or now - datetime.fromisoformat(pulse.at) > timedelta(minutes=1):
@@ -264,7 +286,6 @@ def inbox(db, rep):
             db.commit()
         except IntegrityError:
             db.rollback()  # Another device reported this rep first.
-    return history(db, rep)
 
 
 CLOSED = {"Resolved", "Confirmed", "Cancelled"}

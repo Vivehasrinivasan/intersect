@@ -19,7 +19,7 @@ class ApiError extends Error {
   }
 }
 async function api<T>(path: string, payload?: unknown, cancel?:AbortSignal): Promise<T> {
-  const timeout=AbortSignal.timeout(12000)
+  const timeout=AbortSignal.timeout(path.startsWith('field-pack')?30000:12000)
   const response = await fetch('/api/' + path, {
     method: payload ? 'POST' : 'GET',
     cache: 'no-store',
@@ -148,7 +148,7 @@ export function useField() {
     void navigator.storage?.persist?.().catch(() => false)
     void refreshStorage()
   }
-  async function sync(target?: string) {
+  async function sync(target?: string, checkedVersion?: number) {
     if (changingAccount.current) return
     if (syncing.current) {
       repeat.current = true
@@ -195,6 +195,7 @@ export function useField() {
       week.current = fresh.week
       const tx = store.transaction(['local', 'queue'], 'readwrite', {durability:'strict'})
       if (fresh.managerIssue) {
+        conversationVersion.current = undefined
         const cached:Pack|undefined = await tx.objectStore('local').get('pack')
         if (cached?.rep.code === fresh.rep.code) {
           const archived = new Set([...(cached.survey_archive_keys || []),...(fresh.survey_archive_keys || [])])
@@ -214,6 +215,7 @@ export function useField() {
       await tx.objectStore('local').put(fresh, 'pack')
       for (const key of accepted) await tx.objectStore('queue').delete(key)
       await tx.done
+      if (!fresh.managerIssue && checkedVersion !== undefined) conversationVersion.current = checkedVersion
       setLogin(false)
       setOnline(true)
       setSessionExpired(false)
@@ -231,12 +233,13 @@ export function useField() {
         setRejected(active)
         setError(err.message)
       } else {
-        const offlineError = err instanceof TypeError || (err instanceof DOMException && err.name === 'TimeoutError')
+        const offlineError = !navigator.onLine || err instanceof TypeError
+        const timedOut = err instanceof DOMException && err.name === 'TimeoutError'
         if (offlineError) setOnline(false)
         setError(
           offlineError
             ? 'Offline · Changes stay on this device until sync.'
-            : String(err),
+            : timedOut ? 'Sync is taking longer than expected. Changes stay on this device. Try syncing again.' : String(err),
         )
       }
     } finally {
@@ -273,8 +276,8 @@ export function useField() {
       checking = true
       try {
         const {version} = await api<{version:number}>('conversation-version')
-        if (alive.current && actor.current === account && version !== conversationVersion.current && await sync()) {
-          conversationVersion.current = version
+        if (alive.current && actor.current === account && version !== conversationVersion.current) {
+          await sync(undefined, version)
         }
       } catch { /* The next check or regular field sync retries. */ }
       finally { checking = false }
